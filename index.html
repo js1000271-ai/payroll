@@ -162,17 +162,19 @@ function applyLoad(r,ym){const d=r.docs||{};const c=d['cfg/main'];if(c)Object.as
  const a={};for(const k in d)if(k.startsWith('adj/'+ym+'__')){const x={...d[k]};const id=x.emp;delete x.ym;delete x.emp;a[id]=x}S.adj[ym]=a;
  ATT=Object.keys(d).filter(k=>k.startsWith('att/')).map(k=>({id:k.slice(4),...d[k]}));
  loaded={cfg:true,staff:true,sched:true};docs={};baseline('')}
-async function reload(quiet){const ym=month;try{const r=await api({action:'load',ym});if(ym!==month||dirtyLocal||writing)return;applyLoad(r,ym);roleUI();status('已同步 '+hm());scheduleRender()}
+let prevLoaded={};
+async function loadPrev(ym){const pv=prevYM(ym);if(prevLoaded[pv]||S.sched[pv])return;try{const r=await api({action:'load',ym:pv});const d=r.docs||{};const m={};for(const k in d)if(k.startsWith('sched/'+pv+'__'))m[d[k].emp]=d[k].row||{};if(Object.keys(m).length){S.sched[pv]=m;baseline('sched/'+pv+'__')}prevLoaded[pv]=1;scheduleRender()}catch(e){}}
+async function reload(quiet){const ym=month;try{const r=await api({action:'load',ym});if(ym!==month||dirtyLocal||writing)return;applyLoad(r,ym);roleUI();status('已同步 '+hm());scheduleRender();loadPrev(ym)}
  catch(e){if(e.auth){logout('名字或密碼錯誤，請重新登入');return}status(e.srv?e.message:'網路不穩，顯示的可能不是最新資料')}}
 function loginView(msg){$('#app').innerHTML=`<div class="panel" style="max-width:420px"><h2 style="font-size:22px;margin-bottom:8px">登入</h2><p class="note">輸入你的姓名和個人密碼（在試算表「人員」分頁設定）。角色是「會計」的人才看得到薪資；每次修改都會記下是誰改的。</p>${msg?`<div class="warn">${esc(msg)}</div>`:''}
  <form id="lf" style="display:grid;gap:10px;margin-top:8px"><label class="f"><span>姓名</span><input id="lgName" autocomplete="username" value="${esc(cfg.name)}"></label><label class="f"><span>密碼</span><input type="password" id="lgPin" autocomplete="current-password"></label><button class="btn p">開始使用</button></form></div>`;
  $('#lf').onsubmit=async ev=>{ev.preventDefault();const n=$('#lgName').value.trim(),p=$('#lgPin').value.trim();if(!n||!p)return loginView('兩個都要填');const old=cfg;cfg={name:n,pin:p};$('#app').innerHTML='<div class="panel"><p>登入中…</p></div>';
-  try{const r=await api({action:'load',ym:month});applyLoad(r,month);roleUI();status('已同步 '+hm());render();setTimeout(ensureNext,1500)}catch(e){cfg={name:n,pin:''};loginView(e.auth?'名字或密碼錯誤':e.srv?e.message:'網路不穩，請稍後再試')}}}
+  try{const r=await api({action:'load',ym:month});applyLoad(r,month);roleUI();status('已同步 '+hm());render();loadPrev(month).then(()=>setTimeout(ensureNext,800))}catch(e){cfg={name:n,pin:''};loginView(e.auth?'名字或密碼錯誤':e.srv?e.message:'網路不穩，請稍後再試')}}}
 function logout(msg){cfg={name:cfg.name,pin:''};me=null;try{localStorage.setItem('ywPayCfg',JSON.stringify(cfg))}catch(e){}canPay=false;S.emps=[];staffDocs=[];payMap={};S.sched={};S.adj={};docs={};loaded={cfg:false,staff:false,sched:false};roleUI();status('');loginView(msg)}
 async function boot(){setInterval(()=>{if(cfg.pin&&loaded.cfg&&!document.hidden&&!$('#dlg').open)reload(true)},60000);
  if(!/^https:\/\/script\.google\.com\//.test(API_URL)){$('#app').innerHTML='<div class="panel"><h2 style="font-size:22px">尚未設定雲端網址</h2><p>請打開 index.html，把最上面的 API_URL 換成 Apps Script 部署後的網址。</p></div>';return}
  try{cfg={name:'',pin:'',...JSON.parse(localStorage.getItem('ywPayCfg')||'{}')}}catch(e){}if(!cfg.pin)return loginView();
- $('#app').innerHTML='<div class="panel"><p>連線中…</p></div>';try{const r=await api({action:'load',ym:month});applyLoad(r,month);roleUI();status('已同步 '+hm());render();setTimeout(ensureNext,1500)}catch(e){if(e.auth)return logout('名字或密碼錯誤，請重新登入');loginView(e.srv?e.message:'網路不穩，請確認網路後重新整理。')}}
+ $('#app').innerHTML='<div class="panel"><p>連線中…</p></div>';try{const r=await api({action:'load',ym:month});applyLoad(r,month);roleUI();status('已同步 '+hm());render();loadPrev(month).then(()=>setTimeout(ensureNext,800))}catch(e){if(e.auth)return logout('名字或密碼錯誤，請重新登入');loginView(e.srv?e.message:'網路不穩，請確認網路後重新整理。')}}
 function roleUI(){document.querySelectorAll('#tabs [data-t=pay],#tabs [data-t=quick]').forEach(b=>b.hidden=!canPay);if(!canPay&&(tab==='pay'||tab==='quick'))tab='sched';
  const on=!!(me&&loaded.cfg);$('#role').textContent=on?(canPay?'會計：可看薪資':'排班：看不到薪資'):'';$('#outBtn').hidden=!on;if(on)$('#outBtn').textContent='👤 '+me.name}
 /* ---------- 日期 ---------- */
@@ -198,29 +200,35 @@ function addWork(a,t,h,isH){
  if(t==='work'){a.normal+=Math.min(h,8);a.ot1+=Math.min(Math.max(h-8,0),2);a.ot2+=Math.min(Math.max(h-10,0),2)}
  else if(t==='rest'){a.r1+=Math.min(h,2);a.r2+=Math.min(Math.max(h-2,0),6);a.r3+=Math.min(Math.max(h-8,0),4)}
  else{a.hd+=1;a.hh+=Math.min(h,8);a.ho1+=Math.min(Math.max(h-8,0),2);a.ho2+=Math.min(Math.max(h-10,0),2)}}
+const prevYM=ym=>{const y=+ym.slice(0,4),m=+ym.slice(5,7);return m===1?(y-1)+'-12':y+'-'+pad(m-1)};
+function tailOf(e,ym){const pv=prevYM(ym),row=(S.sched[pv]||{})[e.id];if(!row)return{t:0,end:null,row:null,n:0};const n=dim(pv);let t=0;
+ for(let d=n;d>=1;d--){const c=row[d];if(c&&shiftOf(c.c))t++;else break}
+ let end=null;const c=row[n];if(c&&shiftOf(c.c)){let sh=shiftOf(c.c);if(c.c==='差'&&shiftOf(e.def))sh=shiftOf(e.def);let en=tmin(sh.e)-1440;if(tmin(sh.e)<=tmin(sh.s))en+=1440;end=en+(+c.la||0)}
+ return{t,end,row,n}}
 function aggregate(e,ym){
- const a=blank(),row=(S.sched[ym]||{})[e.id]||{};let streak=0,prevEnd=null;const flex=e.cat==='F'&&e.flex==='4w';a.offs=[];a.redOffs=[];a.offN=0;
- let wk={reg:0,off:0,n:0};
+ const a=blank(),row=(S.sched[ym]||{})[e.id]||{};const tl=tailOf(e,ym);let streak=tl.t,prevEnd=tl.end,runW=false;const flex=e.cat==='F'&&e.flex==='4w';a.offs=[];a.redOffs=[];a.offN=0;
+ let wk={reg:0,off:0,n:0};if(tl.row){const k=(wd(ym,1)+6)%7;for(let j=0;j<k;j++){const c=tl.row[tl.n-j];wk.n++;if(c&&(c.c==='例'||(c.dt==='reg'&&shiftOf(c.c))))wk.reg++;if(c&&(['例','休'].includes(c.c)||(c.dt&&c.dt!=='work'&&c.dt!=='hol'&&shiftOf(c.c))))wk.off++}}
+ const dl=x=>x>=1?x+'日':(tl.n+x)+'日（上月）';
  for(let d=1;d<=dim(ym);d++){const c=row[d];let sh=c&&shiftOf(c.c);if(sh&&c.c==='差'){const d0=shiftOf(e.def);if(d0&&e.def!=='差')sh=d0;a.trip=(a.trip||0)+1}let t=ctype(e,ym,d,c);
   if(c&&(c.c==='例'||(c.dt==='reg'&&sh)))wk.reg++;if(c&&(['例','休'].includes(c.c)||(c.dt&&c.dt!=='work'&&c.dt!=='hol'&&sh)))wk.off++;wk.n++;
   const isOff=c&&['例','休'].includes(c.c);if(isOff)a.offs.push(d);a.offN+=isOff||(c&&c.c==='國')?1:0;
   if(isOff&&dtype(S,ym,d)!=='work'&&e.cat==='F')a.redOffs.push(d);
-  if(!flex&&wd(ym,d)===0){if(wk.n===7&&(wk.reg<1||wk.off<2)){a.warn.push(`${d-6}–${d}日這週只排了 ${wk.off} 天例／休（應有例假 1 天＋休息日 1 天，§36）`);a.bad[d]=1}wk={reg:0,off:0,n:0}}
+  if(!flex&&wd(ym,d)===0){if(wk.n===7&&(wk.reg<1||wk.off<2)){a.warn.push(`${dl(d-6)}–${d}日這週只排了 ${wk.off} 天例／休（應有例假 1 天＋休息日 1 天，§36）`);a.bad[d]=1}wk={reg:0,off:0,n:0}}
   if(sh){if(t==='hol'&&e.cat==='F'&&e.holMode==='swap'){t='work';a.swap++}
    const{h,x,ot:eo}=cellHours(sh,c);addWork(a,t,h,e.type==='H');a.days++;streak++;a.brk+=x;a.eot=(a.eot||0)+eo;if(c.early&&(c.nm||c.nr))a.early++;
    const brk=(c.nm?0:+sh.m||0)+(c.nr?0:+sh.r||0);if(span(sh)>240&&brk<30&&!sh.od&&!(c.h!=null&&c.h!=='')){a.warn.push(`${d}日用餐與休息都沒休，連續工作 4 小時應至少休息 30 分鐘（§35；輪班或連續性工作可在工時內另行安排）`);a.bad[d]=1}
    if(h>12){a.warn.push(`${d}日工時 ${h} 小時，超過每日 12 小時上限（§32）`);a.bad[d]=1}
    if(t==='reg'){a.warn.push(`${d}日為例假日出勤：僅限天災事變等緊急情況，須加倍給薪並給補假（§40）`);a.bad[d]=1}
-   if(streak===(flex?13:7)){a.warn.push(flex?`${d}日已連續出勤 ${streak} 天，四週變形下最多連續 12 天（§30-1）`:`${d}日已連續出勤 ${streak} 天，違反七休一（§36）`);a.bad[d]=1}
+   if(streak>(flex?12:6)&&!runW){runW=true;a.warn.push((flex?`${d}日已連續出勤 ${streak} 天，四週變形下最多連續 12 天（§30-1）`:`${d}日已連續出勤 ${streak} 天，違反七休一（§36）`)+(streak>d?'（含上月月底）':''));a.bad[d]=1}
    const st=tmin(sh.s)+(d-1)*1440-(+c.ea||0);if(prevEnd!=null&&st-prevEnd<660){a.warn.push(`${d-1}→${d}日輪班間隔不足 11 小時（§34）`);a.bad[d]=1}
    let en=tmin(sh.e)+(d-1)*1440;if(en<=st)en+=1440;en+=(+c.la||0);prevEnd=en;
    if(c.late)a.late+=+c.late}
-  else{streak=0;prevEnd=null;if(c&&LEAVE[c.c]&&!['例','休'].includes(c.c)){const def=shiftOf(e.def);const lh=c.lh!=null&&c.lh!==''?+c.lh:Math.min(8,def?shHours(def):8);
+  else{streak=0;runW=false;prevEnd=null;if(c&&LEAVE[c.c]&&!['例','休'].includes(c.c)){const def=shiftOf(e.def);const lh=c.lh!=null&&c.lh!==''?+c.lh:Math.min(8,def?shHours(def):8);
    if(c.c==='國'){if(e.type==='H'&&(e.cat==='F'||(wd(ym,d)>0&&wd(ym,d)<6)))a.holPaid+=lh}else a.leave[c.c]=(a.leave[c.c]||0)+lh}}}
  if(flex){const n=dim(ym);const st0=S.cyc?new Date(S.cyc+'T00:00'):new Date(+ym.slice(0,4),+ym.slice(5,7)-1,1);const off=d=>Math.round((new Date(+ym.slice(0,4),+ym.slice(5,7)-1,d)-st0)/864e5);
   let f14=1;while(f14<=n&&((off(f14)%14)+14)%14)f14++;let f28=1;while(f28<=n&&((off(f28)%28)+28)%28)f28++;
-  for(let s0=f14;s0+13<=n;s0+=14){const k=a.offs.filter(x=>x>=s0&&x<s0+14).length;if(k<2){a.warn.push(`${s0}–${s0+13}日兩週內只休 ${k} 天（四週變形每兩週至少 2 天例假，§30-1）`);a.bad[s0+13]=1}}
-  if(f28+27<=n){const k=a.offs.filter(x=>x>=f28&&x<=f28+27).length;if(k<8){a.warn.push(`${f28}–${f28+27}日四週內例假＋休息日只有 ${k} 天（四週變形應至少 8 天，§30-1）`);a.bad[f28+27]=1}}}
+  for(let s0=f14;s0+13<=n;s0+=14){const k=a.offs.filter(x=>x>=s0&&x<s0+14).length;if(k<2){a.warn.push(`${s0}–${s0+13}日兩週內只休 ${k} 天（四週變形每兩週至少 2 天例假，§30-1）`);a.flag=1}}
+  if(f28+27<=n){const k=a.offs.filter(x=>x>=f28&&x<=f28+27).length;if(k<8){a.warn.push(`${f28}–${f28+27}日四週內例假＋休息日只有 ${k} 天（四週變形應至少 8 天，§30-1）`);a.flag=1}}}
  if(e.cat==='F'&&a.redOffs.length>(+e.redOff||0)){a.warn.push(`紅日休假 ${a.redOffs.length} 天（${a.redOffs.join('、')}日），超過允許的 ${+e.redOff||0} 天`);a.redOffs.forEach(d=>a.bad[d]=1)}
  if(a.swap){const need=[...Array(dim(ym))].filter((_,i)=>dtype(S,ym,i+1)!=='work').length;const nOff=a.offs.length;a.swapNote=`國定假日 ${a.swap} 天照平日計薪，本月休 ${nOff} 天／應休 ${need} 天`;if(nOff<need)a.warn.push(`國定假日上班 ${a.swap} 天照平日計薪（§37 調移），本月只休 ${nOff} 天，應休 ${need} 天：還要再排 ${need-nOff} 天平日休假，否則須加倍發給工資`)}
  return a}
@@ -263,12 +271,22 @@ function smartFill(ym,grp){const inG=e=>grp==null||(grp==='F')===(e.dept==='外�
   let q=weeks.map((w,i)=>Math.max(0,Math.min(wk[i].length,Math.round(2*w.length/7)-offIn(w))));let diff=need-q.reduce((s,x)=>s+x,0);
   for(let guard=0;diff!==0&&guard<60;guard++){const idx=[...q.keys()].sort((a,b)=>diff>0?((q[a]+offIn(weeks[a]))/weeks[a].length)-((q[b]+offIn(weeks[b]))/weeks[b].length):((q[b]+offIn(weeks[b]))/weeks[b].length)-((q[a]+offIn(weeks[a]))/weeks[a].length));
    const i=idx.find(i=>diff>0?q[i]<wk[i].length:q[i]>0);if(i==null)break;q[i]+=diff>0?1:-1;diff+=diff>0?-1:1}
-  let got=0;
+  let got=0;const auto=new Set();
   wk.forEach((w,i)=>{const pick=[];for(let k=0;k<q[i];k++){
    const cand=w.filter(d=>!pick.includes(d)).map(d=>{const min=g==='外場'?R0.front:g==='內場'?R0.back:0;const working=size[g]-offCnt[d][g]-1;
      const ok=working>=min&&!(isKey&&keyOff[d][g]>=keyTot[g]-1);return{d,ok,score:offCnt[d][g]*10+((d+ei*3)%7)}}).sort((a,b)=>(b.ok-a.ok)||(a.score-b.score));
    const c=cand[0];if(!c)break;if(!c.ok)warn.push(`${e.name}：${c.d}日排休會讓人數或主管不足，請手動調整`);
-   pick.push(c.d);offCnt[c.d][g]++;if(isKey)keyOff[c.d][g]++;row[c.d]={c:'休'};got++}});
+   pick.push(c.d);offCnt[c.d][g]++;if(isKey)keyOff[c.d][g]++;row[c.d]={c:'休'};auto.add(c.d);got++}});
+  // 連續上班不超過設定天數（含上個月月底）
+  const maxRun=Math.max(3,+(R0.maxRun||6)),tl=tailOf(e,ym),isW=d=>row[d]&&shiftOf(row[d].c);
+  const firstBad=()=>{let run=tl.t;for(let d=1;d<=n;d++){if(isW(d)){run++;if(run>maxRun)return d}else run=0}return 0};
+  for(let guard=0;guard<20;guard++){const bd=firstBad();if(!bd)break;
+   const cands=[];for(let d=Math.max(1,bd-maxRun);d<=bd;d++)if(wdays.includes(d)&&!row[d].fix&&isW(d))cands.push(d);
+   if(!cands.length){warn.push(`${e.name}：${bd}日前後連續上班超過 ${maxRun} 天，附近沒有可排休的平日，請手動調整`);break}
+   const mid=bd-maxRun/2;cands.sort((a,b)=>(offCnt[a][g]-offCnt[b][g])||(Math.abs(a-mid)-Math.abs(b-mid)));const pd=cands[0];
+   row[pd]={c:'休'};offCnt[pd][g]++;if(isKey)keyOff[pd][g]++;
+   const ok=()=>!firstBad();const rm=[...auto].filter(x=>x!==pd&&Math.abs(x-pd)>1).sort((a,b)=>Math.abs(a-pd)-Math.abs(b-pd)).find(x=>{row[x]={c:e.def};const r=ok();row[x]={c:'休'};return r});
+   if(rm){row[rm]={c:e.def};offCnt[rm][g]--;if(isKey)keyOff[rm][g]--;auto.delete(rm)}auto.add(pd)}
   if(got<need)warn.push(`${e.name}：本月只排到 ${preTot+got} 天休假（目標 ${red.length} 天）`)});
  return warn}
 /* ---------- 計薪核心 ---------- */
@@ -333,14 +351,14 @@ function vSched(){
  const groups=(sg==='F'?[['外場','餐飲部・外場',e=>e.dept==='外場'],['內場','餐飲部・內場',e=>e.dept==='內場']]:[['一般','一般人員',e=>e.dept!=='外場'&&e.dept!=='內場']]);const inSg=e=>(sg==='F')===(e.dept==='外場'||e.dept==='內場');const red=[...Array(n)].filter((_,i)=>dtype(S,ym,i+1)!=='work').length;
  for(const [k,title,fn] of groups){const list=S.emps.filter(fn).sort((a,b)=>k==='一般'?0:(a.cat==='G')-(b.cat==='G'));if(!list.length)continue;
   h+=`<tr class="grp"><td class="nm">${title}</td><td colspan="${n+3}">${k==='外場'?`平日至少 ${S.rules.front} 人；經理、店長、副店長至少一人在班`:k==='內場'?`平日至少 ${S.rules.back} 人；主廚、副主廚至少一人在班`:'遇紅就休'}</td></tr>`;
-  for(const e of list){const a=aggregate(e,ym),row=sc[e.id]||{};h+=`<tr><td class="nm">${esc(e.name)}<div class="note" style="font-weight:400">${e.role&&e.role!=='人員'?esc(e.role)+'｜':''}${e.cat==='F'?'紅日上班':'遇紅休'}${+e.redOff?`・可休紅日${+e.redOff}`:''}</div></td>`;
+  for(const e of list){const a=aggregate(e,ym),row=sc[e.id]||{};h+=`<tr><td class="nm" ${a.flag?`style="box-shadow:inset 4px 0 0 var(--ac)" title="${esc(a.warn.filter(w=>/§30-1/.test(w)).join('；'))}"`:''}>${esc(e.name)}<div class="note" style="font-weight:400">${e.role&&e.role!=='人員'?esc(e.role)+'｜':''}${e.cat==='F'?'紅日上班':'遇紅休'}${+e.redOff?`・可休紅日${+e.redOff}`:''}</div></td>`;
    for(let d=1;d<=n;d++){const c=row[d],t=ctype(e,ym,d,c);const ext=c&&((c.h!=null&&c.h!=='')||c.late||(c.lh!=null&&c.lh!==''));
     h+=`<td class="c t-${t}${a.bad[d]?' bad':''}" tabindex="0" data-e="${e.id}" data-d="${d}">${c?esc(c.c):''}${cellMark(c)}${ext?'<span class="x">●</span>':''}</td>`}
    const ot=a.ot1+a.ot2+a.r1+a.r2+a.r3+a.ho1+a.ho2;h+=`<td class="sum">${a.offN}/${red}</td><td class="sum">${fmt(a.normal)}h</td><td class="sum" style="${ot>46?'color:var(--ac);font-weight:700':''}">${ot}h</td></tr>`}}
  const ds=dayStats(ym);for(const [g,l] of (sg==='F'?[['外場','外場上班'],['內場','內場上班']]:[['其他','一般上班']])){h+=`<tr class="cnt"><td class="nm">${l}</td>`;for(let d=1;d<=n;d++){const v=ds[d][g],t=dtype(S,ym,d);const low=t==='work'&&((g==='外場'&&v<S.rules.front)||(g==='內場'&&v<S.rules.back));h+=`<td class="t-${t}${low?' low':''}">${v}</td>`}h+=`<td></td><td></td><td></td></tr>`}
  {const gs=sg==='F'?['外場','內場']:['其他'];const tr=[...Array(n)].map((_,i)=>gs.reduce((s,g)=>s+ds[i+1].trip[g],0));if(tr.some(x=>x))h+=`<tr class="cnt"><td class="nm">出差（不在現場）</td>${tr.map((v,i)=>`<td class="t-${dtype(S,ym,i+1)}">${v||''}</td>`).join('')}<td></td><td></td><td></td></tr>`}
  if(sg==='F')h+=`<tr class="cnt"><td class="nm">餐飲合計</td>${[...Array(n)].map((_,i)=>{const x=ds[i+1];return`<td class="t-${dtype(S,ym,i+1)}"><b>${x.外場+x.內場}</b></td>`}).join('')}<td></td><td></td><td></td></tr>`;
- h+=`</tbody></table></div><div class="lg"><span><i class="t-work"></i>工作日</span><span><i class="t-rest"></i>休息日</span><span><i class="t-reg"></i>例假日</span><span><i class="t-hol"></i>國定假日</span><span>+1h 等＝提早上班、晚下班或沒休的時間（併入工時，超過 8 小時算加班）</span><span>差＝出差（算上班、照原班別時數，不算在現場人數）</span><span>早走＝未休時間改提早下班</span><span>休出＝休息日出勤</span><span>差＝出差：算上班、工時照本人班別，不計入現場人數</span><span>● 自訂時數或遲到</span><span>紅框＝違規提醒</span></div>`;
+ h+=`</tbody></table></div><div class="lg"><span><i class="t-work"></i>工作日</span><span><i class="t-rest"></i>休息日</span><span><i class="t-reg"></i>例假日</span><span><i class="t-hol"></i>國定假日</span><span>+1h 等＝提早上班、晚下班或沒休的時間（併入工時，超過 8 小時算加班）</span><span>差＝出差（算上班、照原班別時數，不算在現場人數）</span><span>早走＝未休時間改提早下班</span><span>休出＝休息日出勤</span><span>差＝出差：算上班、工時照本人班別，不計入現場人數</span><span>● 自訂時數或遲到</span><span>紅框＝當天違規提醒；名字左邊紅線＝這段期間休假天數不足（看下方說明）</span></div>`;
  const ws=[...(sg==='F'?[...roleGaps(),...dayStats(ym).flatMap(x=>x?x.warn:[])]:[]).map(esc),...S.emps.filter(inSg).flatMap(e=>aggregate(e,ym).warn.map(w=>esc(e.name)+'：'+esc(w)))];
  h+=`<div style="margin-top:14px">${ws.length?ws.map(w=>`<div class="warn">${w}</div>`).join(''):'<p class="okk">本月班表未發現工時違規。</p>'}</div>`;
  h+=`<p class="note">用法：先點筆刷再點格子。「當日狀況」的筆刷要點在已排班的格子上，再點一次可取消。一般員工的格子底色依行事曆；餐飲員工依自己的例假、休息日上色，紅日上班算一般工作日，國定假日另計。工作超過 8 小時的部分會自動算加班。</p>`;
@@ -429,7 +447,7 @@ function vSet(){const p=P(month);const hol=Object.entries(S.hol).filter(([k])=>k
  <tr><td>勞保投保上限</td><td class="num">45,800</td></tr><tr><td>健保投保上限</td><td class="num">313,000</td></tr></tbody></table>
  <label class="f" style="margin-top:10px"><span>廠別名稱</span><input id="comp" value="${esc(S.company||'')}"></label>
  <label class="f" style="margin-top:10px"><span>四週變形起算日（每 2 週、4 週的計算起點）</span><input type="date" id="cyc" value="${esc(S.cyc||'')}"></label>
- <div class="grid2" style="gap:10px;margin-top:10px"><label class="f"><span>外場平日最少人數</span><input type="number" id="rFront" value="${S.rules.front}"></label><label class="f"><span>內場平日最少人數</span><input type="number" id="rBack" value="${S.rules.back}"></label></div>
+ <div class="grid2" style="gap:10px;margin-top:10px"><label class="f"><span>外場平日最少人數</span><input type="number" id="rFront" value="${S.rules.front}"></label><label class="f"><span>內場平日最少人數</span><input type="number" id="rBack" value="${S.rules.back}"></label><label class="f"><span>自動排班最多連續上班（天，含上月月底）</span><input type="number" id="rRun" min="3" max="12" value="${S.rules.maxRun||6}"></label></div>
  ${canPay?`<label class="f" style="margin-top:10px"><span>職災保險費率（依行業別，含通勤 0.025%）%</span><input type="number" step="0.001" id="jobRate" value="${(S.jobRate*100).toFixed(3)}"></label>`:''}</div>
  <div class="panel"><h2 style="font-size:22px;margin-bottom:8px">勞基法計算規則</h2><table class="lt"><tbody>
  <tr><td>時薪基準（月薪）</td><td>（本薪＋經常性津貼）÷ 240</td></tr><tr><td>平日加班（§24）</td><td>前 2h ×1⅓，第 3–4h ×1⅔</td></tr><tr><td>休息日出勤</td><td>前 2h ×1⅓，3–8h ×1⅔，9–12h ×2⅔，依實際時數</td></tr>
@@ -451,7 +469,33 @@ async function fileToPart(f){const n=f.name.toLowerCase();
  if((f.type||'').startsWith('image/')||/\.(jpe?g|png|heic|webp)$/.test(n))return shrink(f,2200,.85);
  if(f.type==='application/pdf'||n.endsWith('.pdf')){if(f.size>18e6)throw new Error('PDF 超過 18MB，請分開上傳');return{mime:'application/pdf',data:await b64of(f)}}
  throw new Error('不支援這種檔案：'+f.name)}
-function matchEmp(name){name=String(name||'').replace(/\s/g,'');if(!name)return '';const ex=S.emps.find(e=>e.name===name);if(ex)return ex.id;const p=S.emps.filter(e=>e.name.includes(name)||name.includes(e.name));return p.length===1?p[0].id:''}
+/* 照片對位校正：AI 偶爾漏讀或多讀一格，造成之後的日期整排錯位；用行事曆（週末、國定假日）判斷並自動移回 */
+function cellScore(raw,d,e){const t=String(raw??'').trim();if(!t)return 0;const red=dtype(S,month,d)!=='work';const off=/^(休|例|國|x|ｘ|×)$/i.test(t);const special=/台北|差|特|事|病|生|公|婚|喪|補/.test(t);let s=0;
+ if(t==='9')s+=red?1:-1;
+ if(e&&e.cat!=='F'){if(off)s+=red?1:-1;else if(!special)s+=red?-1:0.3}
+ else if(/^(0|O|I|l|1)$/i.test(t))s+=red?-0.6:0.15;
+ return s}
+function alignRow(raw,e){const n=dim(month);let arr=[...Array(n+1)].map((_,d)=>d?String(raw[d]??raw[String(d)]??'').trim():'');const sc=a=>{let x=0;for(let d=1;d<=n;d++)x+=cellScore(a[d],d,e);return x};const notes=[];
+ for(let it=0;it<3;it++){const base=sc(arr);let best={s:base,a:null,p:0,k:0};
+  for(let p=n;p>=1;p--)for(const k of[1,-1]){const a=arr.slice();for(let d=p;d<=n;d++){const src=d-k;a[d]=src>=p&&src<=n?arr[src]:''}const v=sc(a);if(v>best.s)best={s:v,a,p,k}}
+  if(!best.a||best.s<base+2.5)break;arr=best.a;notes.push(`${best.p} 日起往${best.k>0?'後':'前'}移一格`)}
+ const out={};for(let d=1;d<=n;d++)if(arr[d])out[d]=arr[d];return{cells:out,note:notes.join('、')}}
+function setImpEmp(r,id){r.emp=id;if(r.exact)return;const e=id==='new'?rowEmp({...r,emp:'',cells:r.raw}):S.emps.find(x=>x.id===id);const al=alignRow(r.raw,e||null);r.cells=al.cells;r.note=al.note}
+/* Excel／CSV 班表直接解析（不經 AI，格子位置百分之百準確） */
+function parseGrid(rows){let hr=-1;const dayCol={};
+ for(let i=0;i<Math.min(rows.length,20);i++){const r=rows[i]||[];let best=[],cur=[];
+  r.forEach((v,j)=>{const t=String(v??'').trim(),n=+t;const ok=t!==''&&Number.isInteger(n)&&n>=1&&n<=31;
+   if(ok&&cur.length&&n===+String(r[cur[cur.length-1]]).trim()+1&&j===cur[cur.length-1]+1)cur.push(j);else cur=ok&&n===1?[j]:[];if(cur.length>best.length)best=cur.slice()});
+  if(best.length>=28){hr=i;best.forEach(j=>dayCol[j]=+String(r[j]).trim());break}}
+ if(hr<0)return null;const first=Math.min(...Object.keys(dayCol).map(Number));let ym='';
+ for(let i=0;i<=hr;i++)for(const v of rows[i]||[]){const m=/(\d{4})\s*年\s*(\d{1,2})\s*月/.exec(String(v??''));if(m&&!ym)ym=m[1]+'-'+pad(+m[2])}
+ const out=[];for(let i=hr+1;i<rows.length;i++){const r=rows[i]||[];let name='';for(let j=first-1;j>=0;j--){const v=String(r[j]??'').trim();if(v&&!/^\d+$/.test(v)){name=v;break}}
+  if(!name||/人數|合計|總計|小計|備註|上班時間|^PS/i.test(name))continue;const cells={};let any=false;
+  for(const j in dayCol){const v=String(r[j]??'').trim();if(v){cells[dayCol[j]]=v;any=true}}if(any)out.push({name,cells})}
+ return{ym,rows:out}}
+async function readGridFile(f){const X=await loadXLSX();const wb=X.read(await f.arrayBuffer());for(const sn of wb.SheetNames){const g=parseGrid(X.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:false}));if(g&&g.rows.length)return g}return null}
+function matchEmp(name){name=String(name||'').replace(/\s/g,'');if(!name)return '';const ex=S.emps.find(e=>e.name===name);if(ex)return ex.id;const p=S.emps.filter(e=>e.name.includes(name)||name.includes(e.name));if(p.length===1)return p[0].id;
+ const fz=S.emps.filter(e=>e.name.length===name.length&&name.length>=3&&[...name].filter((ch,i)=>e.name[i]===ch).length>=name.length-1);return fz.length===1?fz[0].id:''}
 function guessEmp(r){const v=Object.values(r.cells||{}).map(x=>String(x).trim());const has=t=>v.some(x=>x===t);const wkend=Object.entries(r.cells||{}).some(([d,x])=>dtype(S,month,+d)!=='work'&&!/休|例|國/.test(String(x))&&String(x).trim());
  const sh=c=>shiftOf(c)?c:(S.shifts[0]||{}).c||'';
  if(has('I'))return{dept:'內場',def:sh('內'),cat:'F'};if(has('0')||has('9'))return{dept:'外場',def:sh('外'),cat:wkend?'F':'G'};
@@ -461,13 +505,18 @@ function rowEmp(r){if(r.emp==='new'){const g=guessEmp(r);return normEmp({id:'',n
 function mapCode(e,raw,d){let t=String(raw??'').trim();if(!t)return '';const ym=month,cal=dtype(S,ym,d);
  if(/^(休|off|x|ｘ|×|休假|排休)$/i.test(t)){if(e.cat==='F')return '休';return cal==='hol'?'國':wd(ym,d)===0?'例':'休'}
  if(/台北|出差|^差$/.test(t))return shiftOf('差')?'差':e.def;
+ if(t==='9'&&e.dept!=='外場'&&e.dept!=='內場'&&e.cat==='F'&&shiftOf('外'))return '外';
  if(/^特/.test(t))return '特';
  const L=Object.keys(LEAVE).find(k=>t===k||t===LEAVE[k]);if(L)return L;
  if(shiftOf(t))return t;const byName=S.shifts.find(s=>s.n&&t.length>1&&s.n.includes(t));if(byName)return byName.c;
  return e.def||''}
-async function runAI(kind,input){const f=input.files&&input.files[0];if(!f)return;IMP.busy=kind==='sched'?'正在讀取班表，約需 10–40 秒…':'正在讀取員工資料，約需 10–40 秒…';IMP.err='';render();
+async function runAI(kind,input){const f=input.files&&input.files[0];if(!f)return;
+ if(kind==='sched'&&/\.(xlsx|xlsm|xls|csv|ods)$/i.test(f.name)){IMP.busy='正在讀取 Excel…';IMP.err='';render();
+  try{const g=await readGridFile(f);if(!g)throw new Error('找不到日期列（1、2、3…31），請確認是班表格式');
+   IMP.sched={ym:g.ym,file:f.name,exact:true,rows:g.rows.map(x=>{const row={name:x.name,raw:x.cells,emp:'',cells:x.cells,note:'',exact:true};const id=matchEmp(x.name);row.emp=id;return row})}}
+  catch(e){IMP.err=e.message||String(e)}IMP.busy='';input.value='';render();return}IMP.busy=kind==='sched'?'正在讀取班表，約需 10–40 秒…':'正在讀取員工資料，約需 10–40 秒…';IMP.err='';render();
  try{const part=await fileToPart(f);const r=await api({action:'ai',kind,ym:month,names:S.emps.map(e=>e.name),shifts:S.shifts.map(s=>s.c+'='+s.n),...part});
-  if(kind==='sched'){const n=dim(month);IMP.sched={ym:r.result.year&&r.result.month?r.result.year+'-'+pad(r.result.month):'',file:f.name,rows:(r.result.rows||[]).map(x=>{const emp=matchEmp(x.name);return{name:String(x.name||''),emp,cells:x.cells||{}}})}}
+  if(kind==='sched'){const res=r.result||{};IMP.sched={ym:res.year&&res.month?res.year+'-'+pad(res.month):'',file:f.name,rows:(res.rows||[]).map(x=>{let raw=x.cells||{};if(Array.isArray(raw)){const o={};raw.forEach((v,k)=>{o[k+1]=v});raw=o}const row={name:String(x.name||''),raw,emp:'',cells:{},note:''};setImpEmp(row,matchEmp(x.name));return row})}}
   else IMP.staff={file:f.name,rows:(r.result.people||[]).map(x=>({...x,emp:matchEmp(x.name)||'new',inc:true}))}}
  catch(e){IMP.err=e.message||String(e)}IMP.busy='';render()}
 function vImp(){const n=dim(month),W='日一二三四五六';const empOpts=(sel,extra)=>`${extra}${S.emps.map(e=>`<option value="${esc(e.id)}" ${e.id===sel?'selected':''}>${esc(e.name)}（${esc(e.dept)}）</option>`).join('')}`;
@@ -478,10 +527,10 @@ function vImp(){const n=dim(month),W='日一二三四五六';const empOpts=(sel,
  <label class="btn" style="display:inline-flex;align-items:center">選擇班表檔案<input type="file" id="aiSched" accept="image/*,.pdf,.xlsx,.xls,.csv" hidden ${IMP.busy?'disabled':''}></label>`;
  if(IMP.sched){const R=IMP.sched;const bad=R.ym&&R.ym!==month;
   const unm=R.rows.filter(r=>!r.emp).length;
-  h+=`<div style="margin-top:12px"><p class="note">來源：${esc(R.file)}｜讀到 ${R.rows.length} 人${R.ym?'｜班表月份 '+esc(R.ym):''}</p>${!S.emps.length?`<div class="warn">系統裡還沒有員工資料。建議會計先到「設定與法規 → 匯入備份」匯入「玉井廠初始資料.json」（含部門、職務、薪資），再回來重新讀取班表；或按下面「全部新增為員工」直接建立。</div>`:''}${unm?`<div class="row" style="margin:6px 0"><span class="note">${unm} 人沒有對應到員工</span><button class="btn" data-act="impAllNew">把沒對應的全部新增為員工</button></div>`:''}${bad?`<div class="warn">班表看起來是 ${esc(R.ym)}，目前選的是 ${month}；請先把右上角月份改成 ${esc(R.ym)} 再套用。</div>`:''}
+  h+=`<div style="margin-top:12px"><p class="note">來源：${esc(R.file)}${R.exact?'（Excel 直接讀取，不經 AI）':'（AI 讀取）'}｜讀到 ${R.rows.length} 人${R.ym?'｜班表月份 '+esc(R.ym):''}</p>${!S.emps.length?`<div class="warn">系統裡還沒有員工資料。建議會計先到「設定與法規 → 匯入備份」匯入「玉井廠初始資料.json」（含部門、職務、薪資），再回來重新讀取班表；或按下面「全部新增為員工」直接建立。</div>`:''}${unm?`<div class="row" style="margin:6px 0"><span class="note">${unm} 人沒有對應到員工</span><button class="btn" data-act="impAllNew">把沒對應的全部新增為員工</button></div>`:''}${bad?`<div class="warn">班表看起來是 ${esc(R.ym)}，目前選的是 ${month}；請先把右上角月份改成 ${esc(R.ym)} 再套用。</div>`:''}
   <div class="scroll panel" style="padding:0"><table class="sc"><thead><tr><th class="nm">班表上的名字 → 員工</th>${[...Array(n)].map((_,i)=>`<th class="d t-${dtype(S,month,i+1)}">${i+1}<small>${W[wd(month,i+1)]}</small></th>`).join('')}</tr></thead><tbody>
-  ${R.rows.map((r,ri)=>{const e=rowEmp(r);return `<tr><td class="nm" style="min-width:150px">${esc(r.name)}<select data-impemp="${ri}" style="display:block;width:100%;margin-top:3px;min-height:34px;padding:2px 4px;font-size:13px">${empOpts(r.emp,`<option value="">（不匯入）</option><option value="new" ${r.emp==='new'?'selected':''}>＋新增為員工</option>`)}</select>${r.emp==='new'?`<div class="note" style="font-weight:400">${esc(guessEmp(r).dept)}・${guessEmp(r).cat==='F'?'紅日上班':'遇紅休'}</div>`:''}</td>${[...Array(n)].map((_,i)=>{const raw=r.cells[i+1]??r.cells[String(i+1)];const code=e?mapCode(e,raw,i+1):'';return `<td class="c t-${dtype(S,month,i+1)}" title="原文：${esc(raw??'')}" style="${e?'':'opacity:.4'}">${esc(e?code:(raw??''))}</td>`}).join('')}</tr>`}).join('')}
-  </tbody></table></div><div class="row" style="margin-top:8px"><button class="btn a" data-act="impSched" ${bad?'disabled':''}>套用到 ${month} 班表</button><button class="btn" data-act="impSchedX">取消</button><span class="note">空白格不會改動原本的班表。</span></div></div>`}
+  ${R.rows.map((r,ri)=>{const e=rowEmp(r);const sus=d=>e&&cellScore(r.cells[d],d,e)<0;return `<tr><td class="nm" style="min-width:150px">${esc(r.name)}<select data-impemp="${ri}" style="display:block;width:100%;margin-top:3px;min-height:34px;padding:2px 4px;font-size:13px">${empOpts(r.emp,`<option value="">（不匯入）</option><option value="new" ${r.emp==='new'?'selected':''}>＋新增為員工</option>`)}</select>${r.emp==='new'?`<div class="note" style="font-weight:400">${esc(guessEmp(r).dept)}・${guessEmp(r).cat==='F'?'紅日上班':'遇紅休'}</div>`:''}${r.note?`<div style="font-size:11px;color:var(--ok);font-weight:600">已校正：${esc(r.note)}</div>`:''}</td>${[...Array(n)].map((_,i)=>{const raw=r.cells[i+1]??r.cells[String(i+1)];const code=e?mapCode(e,raw,i+1):'';return `<td class="c t-${dtype(S,month,i+1)}" title="原文：${esc(raw??'')}" style="${e?'':'opacity:.4'}${sus(i+1)?';color:var(--ac);box-shadow:inset 0 0 0 2px var(--ac)':''}">${esc(e?code:(raw??''))}</td>`}).join('')}</tr>`}).join('')}
+  </tbody></table></div><div class="row" style="margin-top:8px"><button class="btn a" data-act="impSched" ${bad?'disabled':''}>套用到 ${month} 班表</button><button class="btn" data-act="impSchedX">取消</button><span class="note">空白格不會改動原本的班表；紅框＝和行事曆不合（例如遇紅休的人週末上班），請套用後再確認。</span></div></div>`}
  h+=`</div>`;
  // 員工／薪資
  if(canPay){h+=`<div class="panel" style="margin-bottom:16px"><h3 style="font-size:20px;margin-bottom:6px">② 員工名冊／薪資單 → 員工資料</h3><p class="note" style="margin:0 0 8px">可上傳薪資單照片、PDF 或 Excel 名冊。已有的員工只更新讀到的欄位；名字對不到的可以新增。</p>
@@ -582,7 +631,7 @@ document.addEventListener('click',ev=>{const t=ev.target.closest('button,td.c,th
  if(t.dataset.act==='xlsx'){exportXlsx();return}if(t.dataset.act==='print'){window.print();return}
  if(t.dataset.act==='confirmDraft'){const d={...(S.draft||{})};delete d[month];S.draft=d;persist();render();return}
  if(t.dataset.act==='impSched'){applyImpSched();return}if(t.dataset.act==='impSchedX'){IMP.sched=null;render();return}
- if(t.dataset.act==='impAllNew'){IMP.sched.rows.forEach(r=>{if(!r.emp&&r.name)r.emp='new'});render();return}
+ if(t.dataset.act==='impAllNew'){IMP.sched.rows.forEach(r=>{if(!r.emp&&r.name)setImpEmp(r,'new')});render();return}
  if(t.dataset.act==='impStaff'){applyImpStaff();return}if(t.dataset.act==='impStaffX'){IMP.staff=null;render();return}
  if(t.dataset.sg){sg=t.dataset.sg;brush=sg==='F'?'外':'包';render();return}
  if(t.dataset.brush!=null){brush=t.dataset.brush;document.querySelectorAll('[data-brush]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.brush===brush));return}
@@ -621,11 +670,12 @@ document.addEventListener('input',ev=>{const el=ev.target;
  else if(el.id==='jobRate'){S.jobRate=(+el.value||0)/100;persist()}
  else if(el.id==='comp'){S.company=el.value;$('#ttl').textContent=el.value+' 排班與薪資';persist()}
  else if(el.id==='cyc'){S.cyc=el.value||'';persist()}
+ else if(el.id==='rRun'){S.rules.maxRun=Math.max(3,+el.value||6);persist()}
  else if(el.id==='rFront'||el.id==='rBack'){S.rules[el.id==='rFront'?'front':'back']=+el.value||0;persist()}
  else if(el.id==='month'&&el.value){month=el.value;autoWarn=[];if(cfg.pin&&loaded.cfg){loaded.sched=false;render();reload()}else render()}});
 document.addEventListener('change',ev=>{const el=ev.target;
  if(el.id==='aiSched'){runAI('sched',el);return}if(el.id==='aiStaff'){runAI('staff',el);return}
- if(el.dataset.impemp!=null){IMP.sched.rows[+el.dataset.impemp].emp=el.value;render();return}
+ if(el.dataset.impemp!=null){setImpEmp(IMP.sched.rows[+el.dataset.impemp],el.value);render();return}
  if(el.dataset.impstaff!=null){IMP.staff.rows[+el.dataset.impstaff].emp=el.value;return}if(el.dataset.impinc!=null){IMP.staff.rows[+el.dataset.impinc].inc=el.checked;return}
  if(el.id==='attFilterEmp'){IMP.attEmp=el.value;render();return}if(el.id==='attFilterMon'){IMP.attMon=el.value;render();return}if(el.dataset.adj&&tab==='pay'){const y=scrollY;render();scrollTo(0,y)}
  if(el.id==='imp'&&el.files[0]){el.files[0].text().then(tx=>{try{const d=JSON.parse(tx);if(!d||!Array.isArray(d.emps)||!canPay)throw 0;Object.assign(S,{company:d.company||S.company,shifts:d.shifts||S.shifts,hol:d.hol||S.hol,dt:d.dt||{},rules:d.rules||S.rules,jobRate:d.jobRate??S.jobRate,cyc:d.cyc||'',emps:d.emps.map(normEmp),sched:d.sched||{},adj:d.adj||{}});persist();render()}catch(e){textDlg('匯入失敗','檔案不是這個系統匯出的備份 JSON。')}})}});
