@@ -404,6 +404,13 @@ function smartFill(ym,grp){const EMS=EM(ym).map(e=>{const g=e.dept==='外場'||e
   for(const [d,m] of runW)if(dayV(d)>0)warn.push(m);
   for(const d of wdays)for(const g of GS){const w=wk(d,g);if(w<minOf(g)){const pin=EMS.filter(e=>gOf(e)===g&&sc[e.id]&&isAway(sc[e.id][d])).map(e=>e.name+(sc[e.id][d].fix?'📌':''));
    warn.push(`${d}日${g}只剩 ${w} 人上班（至少 ${minOf(g)} 人），當天休假／出差：${pin.join('、')}；有📌的是預約休假，系統不會移動，請確認是否能改`)}}}
+ // 休超過應休天數的人（例如為了不連續上班多排的一天），把多的自動休假改回上班，只要不會連上超過上限
+ {const mr=Math.max(3,+(R0.maxRun||6));const isO=c=>c&&['休','例'].includes(c.c);
+  const runOk=p=>{let run=tailOf(p.e,ym).t;for(let d=1;d<=n;d++){if(p.row[d]&&shiftOf(p.row[d].c)){run++;if(run>mr)return false}else run=0}return true};
+  for(const p of P){const target=red.length-shortN(p.e,p.isKey);let tot=Object.values(p.row).filter(isO).length;
+   const cand=()=>[...p.auto].filter(d=>isO(p.row[d])).sort((a,b)=>(wdays.includes(a)?1:0)-(wdays.includes(b)?1:0)||((wdays.includes(a)?offCnt[a][p.g]:0)-(wdays.includes(b)?offCnt[b][p.g]:0))*-1);
+   while(tot>target){let done=false;for(const d of cand()){p.row[d]={c:p.e.def};if(runOk(p)){setOff(d,p.g,p.isKey,-1);p.auto.delete(d);p.got--;tot--;if(spill[p.e.name])spill[p.e.name]=spill[p.e.name].filter(x=>x!==d);done=true;break}p.row[d]={c:'休'}}
+    if(!done){warn.push(`${p.e.name}：本月休 ${tot} 天，比應休 ${target} 天多，因為📌預約休假或為了不連續上班超過 ${mr} 天`);break}}}}
  for(const g of['外場','內場']){const ps=P.filter(p=>p.g===g);const lack=ps.filter(p=>p.got<p.floor);if(!lack.length)continue;
   const max=Math.max(...lack.map(p=>p.floor-p.got));
   warn.unshift(smOf(ps[0].e)!=='full'||kfOf(ps[0].e)?`${g}：已選「${smLabel(ps[0].e)}」，平日仍排不開（假日不排休），${lack.map(p=>p.e.name).join('、')} 還少休假。請取消部分📌預約休假、調整人數規則，或手動處理`
