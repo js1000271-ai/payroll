@@ -201,6 +201,7 @@ function addWork(a,t,h,isH){
  if(t==='work'){a.normal+=Math.min(h,8);a.ot1+=Math.min(Math.max(h-8,0),2);a.ot2+=Math.min(Math.max(h-10,0),2)}
  else if(t==='rest'){a.r1+=Math.min(h,2);a.r2+=Math.min(Math.max(h-2,0),6);a.r3+=Math.min(Math.max(h-8,0),4)}
  else{a.hd+=1;a.hh+=Math.min(h,8);a.ho1+=Math.min(Math.max(h-8,0),2);a.ho2+=Math.min(Math.max(h-10,0),2)}}
+const linkR=()=>{const l=(S.rules||{}).link;return l===false?null:{back:+(l&&l.back)||2,front:+(l&&l.front)||5}};
 const shortMode=e=>((S.rules||{}).short||{})[e.dept]==='minus1';
 const prevYM=ym=>{const y=+ym.slice(0,4),m=+ym.slice(5,7);return m===1?(y-1)+'-12':y+'-'+pad(m-1)};
 function tailOf(e,ym){const pv=prevYM(ym),row=(S.sched[pv]||{})[e.id];if(!row)return{t:0,end:null,row:null,n:0};const n=dim(pv);let t=0;
@@ -242,7 +243,7 @@ function dayStats(ym){const n=dim(ym),sc=S.sched[ym]||{},R0=S.rules||{front:4,ba
  for(let d=1;d<=n;d++){const st={外場:0,內場:0,其他:0,trip:{外場:0,內場:0,其他:0},warn:[]};const keyOff={外場:[],內場:[]};
   for(const e of S.emps){const c=(sc[e.id]||{})[d];const on=c&&shiftOf(c.c)&&c.c!=='差';const g=e.dept==='外場'||e.dept==='內場'?e.dept:'其他';if(on)st[g]++;if(c&&c.c==='差')st.trip[g]++;
    if(!on&&!(c&&c.c==='差')&&KEY[e.dept]&&KEY[e.dept].includes(e.role))keyOff[e.dept].push(e.name+'（'+e.role+'）')}
-  if(dtype(S,ym,d)==='work'){if(st.外場<R0.front)st.warn.push(`${d}日外場只有 ${st.外場} 人上班（平日至少 ${R0.front} 人）`);if(st.內場<R0.back)st.warn.push(`${d}日內場只有 ${st.內場} 人上班（平日至少 ${R0.back} 人）`);
+  if(dtype(S,ym,d)==='work'){const LK=linkR();if(LK&&st.內場<=LK.back&&st.外場<LK.front&&st.外場>=R0.front)st.warn.push(`${d}日內場只有 ${st.內場} 人，外場應至少 ${LK.front} 人，目前 ${st.外場} 人`);if(st.外場<R0.front)st.warn.push(`${d}日外場只有 ${st.外場} 人上班（平日至少 ${R0.front} 人）`);if(st.內場<R0.back)st.warn.push(`${d}日內場只有 ${st.內場} 人上班（平日至少 ${R0.back} 人）`);
    for(const g of['外場','內場']){const kt=S.emps.filter(e=>e.dept===g&&KEY[g].includes(e.role)).length;if(kt>1&&keyOff[g].length>=kt)st.warn.push(`${d}日${g}主管全部休假，沒有主管在班：${keyOff[g].join('、')}`)}}
   out[d]=st}return out}
 function roleGaps(){const g=[];for(const k in KEY){const have=S.emps.filter(e=>e.dept===k).map(e=>e.role);const miss=KEY[k].filter(r=>!have.includes(r));if(miss.length&&S.emps.some(e=>e.dept===k))g.push(`${k}尚未指定：${miss.join('、')}（到「員工」頁設定職務，系統才能檢查主管至少一人在班）`)}return g}
@@ -272,7 +273,9 @@ function smartFill(ym,grp){const inG=e=>grp==null||(grp==='F')===(e.dept==='外�
  const redCnt={},keyRed={};red.forEach(d=>{redCnt[d]={外場:0,內場:0,其他:0};keyRed[d]={外場:0,內場:0,其他:0}});
  for(const e of S.emps){const g=gOf(e),row=sc[e.id]||prev[e.id]||{};for(const d of red)if(isOffC(row[d])){redCnt[d][g]++;if(KEY[e.dept]?.includes(e.role))keyRed[d][g]++}}
  const minOf=g=>g==='外場'?R0.front:g==='內場'?R0.back:0;
- const okDay=(d,g,isKey)=>{if(wdays.includes(d))return size[g]-offCnt[d][g]-1>=minOf(g)&&!(isKey&&keyTot[g]>1&&keyOff[d][g]>=keyTot[g]-1);
+ const LK=linkR();const linkOk=(d,g)=>{if(!LK||!wdays.includes(d))return true;const bw=size['內場']-offCnt[d]['內場'],fw=size['外場']-offCnt[d]['外場'];
+  if(g==='外場')return !(bw<=LK.back&&fw-1<LK.front);if(g==='內場')return !(bw-1<=LK.back&&fw<LK.front);return true};
+ const okDay=(d,g,isKey)=>{if(wdays.includes(d))return size[g]-offCnt[d][g]-1>=minOf(g)&&linkOk(d,g)&&!(isKey&&keyTot[g]>1&&keyOff[d][g]>=keyTot[g]-1);
   return dtype(S,ym,d)!=='hol'&&size[g]-redCnt[d][g]-1>=minOf(g)&&!(isKey&&keyTot[g]>1&&keyRed[d][g]>=keyTot[g]-1)};
  const setOff=(d,g,isKey,v)=>{if(wdays.includes(d)){offCnt[d][g]+=v;if(isKey)keyOff[d][g]+=v}else{redCnt[d][g]+=v;if(isKey)keyRed[d][g]+=v}};
  const spill={};
@@ -284,7 +287,8 @@ function smartFill(ym,grp){const inG=e=>grp==null||(grp==='F')===(e.dept==='外�
  const put=(p,d)=>{p.row[d]={c:'休'};setOff(d,p.g,p.isKey,1);p.auto.add(d);p.got++;if(!wdays.includes(d))(spill[p.e.name]=spill[p.e.name]||[]).push(d)};
  const pscore=(p,d)=>{const w=weeks[wkOf(d)];const inWk=w.filter(x=>p.row[x]&&['休','例'].includes(p.row[x].c)).length;const cap=Math.max(1,Math.round(2*w.length/7));
   const near=(p.row[d-1]&&['休','例'].includes(p.row[d-1].c))||(p.row[d+1]&&['休','例'].includes(p.row[d+1].c))?-0.3:0;
-  return (wdays.includes(d)?offCnt[d][p.g]:redCnt[d][p.g]+4)*10+Math.max(0,inWk+1-cap)*25+near+((d+p.ei*3)%7)*0.05};
+  const lk=LK&&wdays.includes(d)&&p.g==='外場'&&size['內場']-offCnt[d]['內場']<=LK.back?6:0;
+  return lk+(wdays.includes(d)?offCnt[d][p.g]:redCnt[d][p.g]+4)*10+Math.max(0,inWk+1-cap)*25+near+((d+p.ei*3)%7)*0.05};
  // 先處理上個月月底已經連續上班的人：在期限內優先排第一天休（同時顧人數和主管）
  {const mr=Math.max(3,+(R0.maxRun||6));P.map(p=>({p,dl:mr-tailOf(p.e,ym).t+1})).filter(x=>x.p.need>0).sort((a,b)=>a.dl-b.dl).forEach(({p,dl})=>{
   if(dl>7)return;const urgent=dl<=1;const lim=Math.min(urgent?7:dl,n);for(let d=1;d<=Math.min(Math.max(dl,1),n);d++)if(p.row[d]&&isOffC(p.row[d]))return;
@@ -380,13 +384,13 @@ function vSched(){
  h+=`<th title="休假天數／本月紅日天數">休假</th><th>工時</th><th>加班</th></tr></thead><tbody>`;
  const groups=(sg==='F'?[['外場','餐飲部・外場',e=>e.dept==='外場'],['內場','餐飲部・內場',e=>e.dept==='內場']]:[['一般','一般人員',e=>e.dept!=='外場'&&e.dept!=='內場']]);const inSg=e=>(sg==='F')===(e.dept==='外場'||e.dept==='內場');const red=[...Array(n)].filter((_,i)=>dtype(S,ym,i+1)!=='work').length;
  for(const [k,title,fn] of groups){const list=S.emps.filter(fn).sort((a,b)=>k==='一般'?0:(a.cat==='G')-(b.cat==='G'));if(!list.length)continue;
-  h+=`<tr class="grp"><td class="nm">${title}</td><td colspan="${n+3+PV.length}">${k==='外場'?`平日至少 ${S.rules.front} 人；經理、店長、副店長至少一人在班`:k==='內場'?`平日至少 ${S.rules.back} 人；主廚、副主廚至少一人在班`:'遇紅就休'}</td></tr>`;
+  h+=`<tr class="grp"><td class="nm">${title}</td><td colspan="${n+3+PV.length}">${k==='外場'?`平日至少 ${S.rules.front} 人${linkR()?`（內場只有 ${linkR().back} 人時至少 ${linkR().front} 人）`:''}；經理、店長、副店長至少一人在班`:k==='內場'?`平日至少 ${S.rules.back} 人；主廚、副主廚至少一人在班`:'遇紅就休'}</td></tr>`;
   for(const e of list){const a=aggregate(e,ym),row=sc[e.id]||{};h+=`<tr><td class="nm" ${a.flag?`style="box-shadow:inset 4px 0 0 var(--ac)" title="${esc(a.warn.filter(w=>/§30-1/.test(w)).join('；'))}"`:''}>${esc(e.name)}<div class="note" style="font-weight:400">${e.role&&e.role!=='人員'?esc(e.role)+'｜':''}${e.cat==='F'?'紅日上班':'遇紅休'}${+e.redOff?`・可休紅日${+e.redOff}`:''}</div></td>`;
    const pr=(pvS||{})[e.id]||{};h+=PV.map(d=>{const c=pr[d];return `<td class="c pvc">${c?esc(c.c):''}</td>`}).join('');
    for(let d=1;d<=n;d++){const c=row[d],t=ctype(e,ym,d,c);const ext=c&&((c.h!=null&&c.h!=='')||c.late||(c.lh!=null&&c.lh!==''));
     h+=`<td class="c t-${t}${a.bad[d]?' bad':''}" tabindex="0" data-e="${e.id}" data-d="${d}">${c?esc(c.c):''}${cellMark(c)}${ext?'<span class="x">●</span>':''}</td>`}
    const ot=a.ot1+a.ot2+a.r1+a.r2+a.r3+a.ho1+a.ho2;h+=`<td class="sum">${a.offN}/${red}</td><td class="sum">${fmt(a.normal)}h</td><td class="sum" style="${ot>46?'color:var(--ac);font-weight:700':''}">${ot}h</td></tr>`}}
- const ds=dayStats(ym);for(const [g,l] of (sg==='F'?[['外場','外場上班'],['內場','內場上班']]:[['其他','一般上班']])){h+=`<tr class="cnt"><td class="nm">${l}</td>${pvTd}`;for(let d=1;d<=n;d++){const v=ds[d][g],t=dtype(S,ym,d);const low=t==='work'&&((g==='外場'&&v<S.rules.front)||(g==='內場'&&v<S.rules.back));h+=`<td class="t-${t}${low?' low':''}">${v}</td>`}h+=`<td></td><td></td><td></td></tr>`}
+ const ds=dayStats(ym);for(const [g,l] of (sg==='F'?[['外場','外場上班'],['內場','內場上班']]:[['其他','一般上班']])){h+=`<tr class="cnt"><td class="nm">${l}</td>${pvTd}`;for(let d=1;d<=n;d++){const v=ds[d][g],t=dtype(S,ym,d);const LKv=linkR();const low=t==='work'&&((g==='外場'&&(v<S.rules.front||(LKv&&ds[d]['內場']<=LKv.back&&v<LKv.front)))||(g==='內場'&&v<S.rules.back));h+=`<td class="t-${t}${low?' low':''}">${v}</td>`}h+=`<td></td><td></td><td></td></tr>`}
  {const gs=sg==='F'?['外場','內場']:['其他'];const tr=[...Array(n)].map((_,i)=>gs.reduce((s,g)=>s+ds[i+1].trip[g],0));if(tr.some(x=>x))h+=`<tr class="cnt"><td class="nm">出差（不在現場）</td>${pvTd}${tr.map((v,i)=>`<td class="t-${dtype(S,ym,i+1)}">${v||''}</td>`).join('')}<td></td><td></td><td></td></tr>`}
  if(sg==='F')h+=`<tr class="cnt"><td class="nm">餐飲合計</td>${pvTd}${[...Array(n)].map((_,i)=>{const x=ds[i+1];return`<td class="t-${dtype(S,ym,i+1)}"><b>${x.外場+x.內場}</b></td>`}).join('')}<td></td><td></td><td></td></tr>`;
  h+=`</tbody></table></div><div class="lg"><span><i class="t-work"></i>工作日</span><span><i class="t-rest"></i>休息日</span><span><i class="t-reg"></i>例假日</span><span><i class="t-hol"></i>國定假日</span><span>+1h 等＝提早上班、晚下班或沒休的時間（併入工時，超過 8 小時算加班）</span><span>差＝出差（算上班、照原班別時數，不算在現場人數）</span><span>早走＝未休時間改提早下班</span><span>休出＝休息日出勤</span><span>斜線淡色欄＝上個月最後 6 天（只供參考，連續上班天數會接著算）</span><span>差＝出差：算上班、工時照本人班別，不計入現場人數</span><span>● 自訂時數或遲到</span><span>紅框＝當天違規提醒；名字左邊紅線＝這段期間休假天數不足（看下方說明）</span></div>`;
@@ -478,7 +482,7 @@ function vSet(){const p=P(month);const hol=Object.entries(S.hol).filter(([k])=>k
  <tr><td>勞保投保上限</td><td class="num">45,800</td></tr><tr><td>健保投保上限</td><td class="num">313,000</td></tr></tbody></table>
  <label class="f" style="margin-top:10px"><span>廠別名稱</span><input id="comp" value="${esc(S.company||'')}"></label>
  <label class="f" style="margin-top:10px"><span>四週變形起算日（每 2 週、4 週的計算起點）</span><input type="date" id="cyc" value="${esc(S.cyc||'')}"></label>
- <div class="grid2" style="gap:10px;margin-top:10px"><label class="f"><span>外場平日最少人數</span><input type="number" id="rFront" value="${S.rules.front}"></label><label class="f"><span>內場平日最少人數</span><input type="number" id="rBack" value="${S.rules.back}"></label><label class="f"><span>自動排班最多連續上班（天，含上月月底）</span><input type="number" id="rRun" min="3" max="12" value="${S.rules.maxRun||6}"></label></div>
+ <div class="grid2" style="gap:10px;margin-top:10px"><label class="f"><span>外場平日最少人數</span><input type="number" id="rFront" value="${S.rules.front}"></label><label class="f"><span>內場平日最少人數</span><input type="number" id="rBack" value="${S.rules.back}"></label><label class="f"><span>連動：內場只有幾人上班時（0＝不使用）</span><input type="number" id="lkB" min="0" value="${linkR()?linkR().back:0}"></label><label class="f"><span>…外場至少幾人</span><input type="number" id="lkF" min="0" value="${linkR()?linkR().front:5}"></label><label class="f"><span>自動排班最多連續上班（天，含上月月底）</span><input type="number" id="rRun" min="3" max="12" value="${S.rules.maxRun||6}"></label></div>
  ${canPay?`<label class="f" style="margin-top:10px"><span>職災保險費率（依行業別，含通勤 0.025%）%</span><input type="number" step="0.001" id="jobRate" value="${(S.jobRate*100).toFixed(3)}"></label>`:''}</div>
  <div class="panel"><h2 style="font-size:22px;margin-bottom:8px">勞基法計算規則</h2><table class="lt"><tbody>
  <tr><td>時薪基準（月薪）</td><td>（本薪＋經常性津貼）÷ 240</td></tr><tr><td>平日加班（§24）</td><td>前 2h ×1⅓，第 3–4h ×1⅔</td></tr><tr><td>休息日出勤</td><td>前 2h ×1⅓，3–8h ×1⅔，9–12h ×2⅔，依實際時數</td></tr>
@@ -703,6 +707,7 @@ document.addEventListener('input',ev=>{const el=ev.target;
  else if(el.id==='jobRate'){S.jobRate=(+el.value||0)/100;persist()}
  else if(el.id==='comp'){S.company=el.value;$('#ttl').textContent=el.value+' 排班與薪資';persist()}
  else if(el.id==='cyc'){S.cyc=el.value||'';persist()}
+ else if(el.id==='lkB'||el.id==='lkF'){const b=+$('#lkB').value||0,f=+$('#lkF').value||0;S.rules.link=b>0?{back:b,front:f}:false;persist()}
  else if(el.id==='rRun'){S.rules.maxRun=Math.max(3,+el.value||6);persist()}
  else if(el.id==='rFront'||el.id==='rBack'){S.rules[el.id==='rFront'?'front':'back']=+el.value||0;persist()}
  else if(el.id==='month'&&el.value){month=el.value;autoWarn=[];if(cfg.pin&&loaded.cfg){loaded.sched=false;render();reload()}else render()}});
