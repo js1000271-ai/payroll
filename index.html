@@ -142,12 +142,15 @@ function ptFill(ym){if(!S.sched[ym]||isLocked(ym))return false;let ch=false;cons
  for(const e of S.emps){if(!e.pt)continue;const w=e.wk||PT_WK;for(const x of PT_SH){const y=S.shifts.find(y=>y.c===x.c);if(!y&&w.includes(x.c)){S.shifts.push({...x});ch=true}else if(y&&x.g&&!y.g){y.g=x.g;ch=true}}
   const row=S.sched[ym][e.id]=S.sched[ym][e.id]||{};for(let d=1;d<=n;d++){if(row[d])continue;const k=w[wd(ym,d)];row[d]={c:k&&shiftOf(k)?k:ptOff(w,wd(ym,d))};ch=true}}
  return ch}
+// 年度薪資結構：hist=[{from:'2027-01',base,al}]，計薪時用該月份適用的那一筆
+const payEntry=(e,ym)=>(Array.isArray(e.hist)?e.hist:[]).filter(x=>x&&x.from<=ym).sort((a,b)=>a.from.localeCompare(b.from)).pop()||null;
+const payAt=(e,ym)=>{const h=payEntry(e,ym);return h?{...e,type:'M',base:+h.base||0,al:(h.al||[]).map(x=>({...x}))}:e};
 function normEmp(e){return{type:'M',base:0,rate:0,al:[],lab:'',nhi:'',pen:'',deps:0,self:0,cat:'G',role:'人員',redOff:0,flex:'',off1:2,off2:3,holMode:'double',hire:'',def:'',dept:'其他',...e,fixOff:Array.isArray(e.fixOff)?e.fixOff.map(Number):[]}}
 /* ---------- 狀態 ---------- */
 let sg='F',autoWarnG='F';let S={v:7,company:'',jobRate:.0021,rules:{front:4,back:2},shifts:[],hol:{},dt:{},cyc:'',emps:[],sched:{},adj:{}}, month=curM, tab='sched', brush='外', dirty=false, autoWarn=[];
 /* ---------- 雲端同步（Apps Script＋Google 試算表）：薪資只回傳給會計通行碼 ---------- */
 let cfg={name:'',pin:''},me=null,canPay=false,loaded={cfg:false,staff:false,sched:false},docs={},staffDocs=[],payMap={},flushT=null,writing=false,pendingRender=false,dirtyLocal=false;
-const STAFF_F=['name','dept','role','cat','def','sup','pt','wk','off1','off2','redOff','flex','holMode','hire','fixOff'],PAY_F=['type','base','rate','al','lab','nhi','pen','deps','self'];
+const STAFF_F=['name','dept','role','cat','def','sup','pt','wk','off1','off2','redOff','flex','holMode','hire','fixOff'],PAY_F=['type','base','rate','al','lab','nhi','pen','deps','self','hist'];
 const pick=(o,f)=>{const r={};for(const k of f)r[k]=o[k]??'';return r};
 function stateDocs(){const out={};out['cfg/main']={company:S.company||'',shifts:S.shifts,hol:S.hol,dt:S.dt||{},rules:S.rules,jobRate:S.jobRate,cyc:S.cyc||'',draft:S.draft||{},mdept:S.mdept||{},locked:S.locked||{}};
  S.emps.forEach((e,i)=>{out['staff/'+e.id]={...pick(e,STAFF_F),ord:i};if(canPay)out['pay/'+e.id]=pick(e,PAY_F)});
@@ -545,7 +548,7 @@ function smartFill(ym,grp){const EMS=EM(ym).map(e=>{const g=e.dept==='外場'||e
  for(const x of Object.values(KG))if(!kfOf(EMS.find(e=>e.dept===x.g&&isKeyE(e))))warn.unshift(`${x.g}提醒：${x.names.join('、')} 不能同一天休，本月平日只有 ${x.wd} 天，主管應休合計 ${x.need} 天，至少要少休 ${x.short} 天。可選「少休兩天」或「主管先少休」`);
  return warn}
 /* ---------- 計薪核心 ---------- */
-function compute(e,a,adj,ym){
+function compute(e,a,adj,ym){e=payAt(e,ym);
  const p=P(ym);adj=adj||{};const regAl=e.al.filter(x=>x.r).reduce((s,x)=>s+(+x.a||0),0),allAl=e.al.reduce((s,x)=>s+(+x.a||0),0);
  const M=e.type==='M';const rate=M?((+e.base||0)+regAl)/240:(+e.rate||0);
  const ot1=a.ot1+(+adj.mo1||0),ot2=a.ot2+(+adj.mo2||0);
@@ -665,12 +668,12 @@ function qOut(){const o=qCalc();const el=$('#qOut');if(!el)return;
 function vEmp(){const p=P(month);
  return `<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="font-size:24px">員工資料</h2><button class="btn a" data-act="addEmp">＋新增員工</button></div>
  <div class="scroll panel"><table class="lt"><thead><tr><th>姓名</th><th>類別</th><th>部門</th><th>預設班別</th><th>到職日</th><th class="num">特休</th>${canPay?'<th>計薪</th><th class="num">本薪／時薪</th><th class="num">經常性津貼</th><th class="num">勞保／健保級距</th>':''}<th></th></tr></thead><tbody>
- ${S.emps.map(e=>{const sp=spDays(e.hire,month);const sh=shiftOf(e.def);let pay='';
+ ${S.emps.map(e0=>{const e=payAt(e0,month);const sp=spDays(e.hire,month);const sh=shiftOf(e.def);let pay='';
   if(canPay){const reg=e.al.filter(x=>x.r).reduce((s,x)=>s+(+x.a||0),0);const o=compute(e,aggregate(e,month),{},month);pay=`<td>${e.type==='M'?'月薪':'時薪'}</td><td class="num">${e.type==='M'?fmt(e.base):esc(e.rate)}</td><td class="num">${fmt(reg)}</td><td class="num">${fmt(o.ins.lab)}／${fmt(o.ins.nhi)}${(+e.lab||+e.nhi)?' <span class="note">手動</span>':''}</td>`}
   return `<tr><td><b>${esc(e.name)}</b></td><td>${e.pt?'PT兼職：'+(e.wk||PT_WK).map((k,i)=>k?'日一二三四五六'[i]+k:'').filter(Boolean).join(' '):e.cat==='F'?'紅日上班':'遇紅休'}${+e.redOff?`<div class="note">可休紅日 ${+e.redOff}</div>`:''}${(e.fixOff||[]).length?`<div class="note">固定休：${e.fixOff.map(i=>'週'+'日一二三四五六'[i]).join('、')}</div>`:''}</td><td>${esc(e.dept)}${e.role&&e.role!=='人員'?`<div class="note">${esc(e.role)}</div>`:''}</td><td>${sh?esc(sh.c+' '+sh.n):'—'}</td><td>${esc(e.hire||'—')}</td><td class="num">${sp==null?'—':sp+' 天'}</td>${pay}<td style="white-space:nowrap"><button class="btn" data-mv="${esc(e.id)}" data-dir="-1" aria-label="往上移">↑</button> <button class="btn" data-mv="${esc(e.id)}" data-dir="1" aria-label="往下移">↓</button> <button class="btn" data-edit="${esc(e.id)}">編輯</button></td></tr>`}).join('')}
  </tbody></table></div>${canPay?`<p class="note">投保金額留白時，系統依「本薪＋經常性津貼」對照 ${p.year} 年分級表自動套用。</p>`:'<p class="note">你的權限看不到薪資；薪資、投保與津貼由會計維護。</p>'}`}
 function empDlg(id){const e=id?S.emps.find(x=>x.id===id):{id:'e'+Date.now(),name:'',dept:'外場',role:'人員',redOff:0,flex:'',cat:'G',off1:2,off2:3,holMode:'double',type:'M',base:canPay?P(month).minM:0,rate:canPay?P(month).minH:0,al:[],hire:'',def:S.shifts[0]?.c||'',lab:'',nhi:'',pen:'',deps:0,self:0};
- const t=JSON.parse(JSON.stringify(e));
+ const t=JSON.parse(JSON.stringify(e));const HE=id?payEntry(e,month):null;if(HE){t.base=+HE.base||0;t.al=JSON.parse(JSON.stringify(HE.al||[]));t.type='M'}
  const draw=()=>{$('#dlg').innerHTML=`<form method="dialog" id="ef"><h2>${id?'編輯':'新增'}員工</h2>
  <div class="grid2" style="gap:10px"><label class="f"><span>姓名</span><input name="name" value="${esc(t.name)}" required></label><label class="f"><span>部門</span><select name="dept">${Object.keys(ROLES).map(k=>`<option ${t.dept===k?'selected':''}>${k}</option>`).join('')}</select></label>
  <label class="f"><span>${month.replace('-','年')}月暫時算</span><select id="mdSel"><option value="">不調整（${esc(t.dept)}）</option>${['外場','內場'].filter(k=>k!==t.dept).map(k=>`<option ${((S.mdept||{})[month]||{})[t.id]===k?'selected':''}>${k}</option>`).join('')}</select></label>
@@ -681,7 +684,7 @@ function empDlg(id){const e=id?S.emps.find(x=>x.id===id):{id:'e'+Date.now(),name
  ${t.cat==='F'?`<label class="f"><span>每月可休紅日天數（特例）</span><input type="number" name="redOff" min="0" value="${esc(t.redOff||0)}"></label>
  <label class="f"><span>工時制度</span><select name="flex"><option value="4w" ${t.flex==='4w'?'selected':''}>四週變形工時（§30-1，餐飲業適用）</option><option value="" ${t.flex!=='4w'?'selected':''}>一般（每七日一例一休）</option></select></label>
  <label class="f"><span>國定假日出勤</span><select name="holMode"><option value="double" ${t.holMode!=='swap'?'selected':''}>加倍發給工資（§39）</option><option value="swap" ${t.holMode==='swap'?'selected':''}>已協商調移，照平日計（§37）</option></select></label>`:''}
- <label class="f"><span>到職日（算特休）</span><input type="date" name="hire" value="${esc(t.hire)}"></label>
+ ${HE&&canPay?`<div class="note" style="grid-column:1/-1;color:var(--ac);font-weight:600">現在編輯的是 ${esc(HE.from)} 起的薪資結構（依上方計薪月份 ${month}）。其他年度：${(t.hist||[]).filter(x=>x.from!==HE.from).map(x=>esc(x.from)+' 起 '+fmt((+x.base||0)+(x.al||[]).reduce((s,y)=>s+(+y.a||0),0))).join('、')||'無'}</div>`:''}<label class="f"><span>到職日（算特休）</span><input type="date" name="hire" value="${esc(t.hire)}"></label>
  <label class="f"><span>預設班別</span><select name="def">${S.shifts.map(s=>`<option ${s.c===t.def?'selected':''} value="${esc(s.c)}">${esc(s.c)} ${esc(s.n)}</option>`).join('')}</select></label>
  <div class="f" style="grid-column:1/-1"><span style="display:block;font-size:13px;color:var(--mu);margin-bottom:4px">每週固定休（勾選的星期自動排班一定排休，其他交給自動排班）</span><div class="row" style="gap:6px 14px">${[...'日一二三四五六'].map((w,i)=>`<label class="row" style="gap:4px;flex-wrap:nowrap"><input type="checkbox" data-fx="${i}" ${(t.fixOff||[]).map(Number).includes(i)?'checked':''}>星期${w}</label>`).join('')}</div></div>
  ${canPay?`<label class="f"><span>計薪方式</span><select name="type"><option value="M" ${t.type==='M'?'selected':''}>月薪</option><option value="H" ${t.type==='H'?'selected':''}>時薪</option></select></label>
@@ -702,6 +705,7 @@ function empDlg(id){const e=id?S.emps.find(x=>x.id===id):{id:'e'+Date.now(),name
   F.onsubmit=ev=>{ev.preventDefault();sync();['base','rate','deps','self','off1','off2','redOff'].forEach(k=>t[k]=+t[k]||0);t.al=t.al.filter(x=>x.n).map(x=>({n:x.n,a:+x.a||0,r:x.r?1:0}));
    if(t.pt)for(const x of PT_SH){const y=S.shifts.find(y=>y.c===x.c);if(!y)S.shifts.push({...x});else if(x.g&&!y.g)y.g=x.g}
    const md=$('#mdSel')?.value||'';S.mdept=S.mdept||{};const mm=S.mdept[month]={...(S.mdept[month]||{})};if(md)mm[t.id]=md;else delete mm[t.id];if(!Object.keys(mm).length)delete S.mdept[month];
+   if(HE&&Array.isArray(t.hist)){const k=t.hist.findIndex(x=>x.from===HE.from);if(k>=0)t.hist[k]={from:HE.from,base:+t.base||0,al:t.al.map(x=>({...x}))};const cur=payEntry(t,curYM());if(cur){t.base=+cur.base||0;t.al=cur.al.map(x=>({...x}))}}
    const i=S.emps.findIndex(x=>x.id===t.id);if(i>=0)S.emps[i]=t;else S.emps.push(t);persist();$('#dlg').close();render()}};
  draw();$('#dlg').showModal()}
 /* ---------- 畫面：設定 ---------- */
@@ -775,11 +779,32 @@ function mapCode(e,raw,d){let t=String(raw??'').trim();if(!t)return '';const ym=
  const L=Object.keys(LEAVE).find(k=>t===k||t===LEAVE[k]);if(L)return L;
  if(shiftOf(t))return t;const byName=S.shifts.find(s=>s.n&&t.length>1&&s.n.includes(t));if(byName)return byName.c;
  return e.def||''}
+// 讀「薪資結構比較」Excel：表頭有「姓名」和「115年」「116年」等年度欄，下一列是基本薪資、各項津貼、合計
+function rocDate(v){const s=String(v||'').trim();let m=s.match(/^(\d{2,3})\s*[年.\/-]\s*(\d{1,2})\s*[月.\/-]\s*(\d{1,2})/);if(m)return (+m[1]+1911)+'-'+pad(+m[2])+'-'+pad(+m[3]);m=s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);return m?m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]):''}
+function parseSalStruct(aoa){const out=[];const cl=v=>String(v??'').replace(/\s+/g,'').trim();
+ for(let r0=0;r0<Math.min(aoa.length,10);r0++){const H=aoa[r0]||[];const ni=H.findIndex(v=>cl(v)==='姓名');if(ni<0)continue;
+  const di=H.findIndex(v=>cl(v)==='部門'),hi=H.findIndex(v=>/到職/.test(cl(v)));const sub=aoa[r0+1]||[];
+  const gs=[];H.forEach((v,c)=>{const m=cl(v).match(/^(\d{3})年$/);if(m)gs.push({y:+m[1]+1911,c})});if(!gs.length)continue;
+  const endC=H.findIndex(v=>/增加/.test(cl(v)));gs.forEach((g,k)=>{g.end=k+1<gs.length?gs[k+1].c:(endC>0?endC:Math.max(H.length,sub.length))});
+  for(let r=r0+2;r<aoa.length;r++){const row=aoa[r]||[];const name=cl(row[ni]);if(!name||/總計|合計/.test(name)||row.some(v=>/總計/.test(cl(v))&&!cl(row[ni])))continue;
+   const hist=gs.map(g=>{let base=0;const al=[];for(let c=g.c;c<g.end;c++){const lb=cl(sub[c]).replace(/\(/g,'（').replace(/\)/g,'）');const v=+String(row[c]??'').replace(/,/g,'');if(!lb||/合計|備註/.test(lb))continue;
+     if(lb==='基本薪資'){base=isFinite(v)?v:0;continue}if(isFinite(v)&&v)al.push({n:lb,a:v,r:lb==='合作社'?0:1})}
+    return{from:g.y+'-01',base,al}}).filter(h=>h.base>0);
+   if(hist.length)out.push({name,dept:di>=0?cl(row[di]):'',hire:hi>=0?rocDate(row[hi]):'',hist})}
+  break}
+ return out}
+function fuzzyEmp(name,dept){const id=matchEmp(name);if(id)return{id,guess:false};if(name.length<3)return{id:'',guess:false};const c=S.emps.filter(e=>e.name.length===name.length&&e.name[0]===name[0]&&(!dept||e.dept===dept)&&[...e.name].filter((ch,i)=>ch!==name[i]).length<=2);return c.length===1?{id:c[0].id,guess:true}:{id:'',guess:false}}
+async function readSalFile(f){const X=await loadXLSX();const wb=X.read(await f.arrayBuffer());let rows=[],sheets=[];for(const sn of wb.SheetNames){const r=parseSalStruct(X.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:true}));if(r.length){r.forEach(x=>x.sheet=sn);rows=rows.concat(r);sheets.push(sn)}}return{rows,sheets}}
 async function runAI(kind,input){const f=input.files&&input.files[0];if(!f)return;
  if(kind==='sched'&&/\.(xlsx|xlsm|xls|csv|ods)$/i.test(f.name)){IMP.busy='正在讀取 Excel…';IMP.err='';render();
   try{const g=await readGridFile(f);if(!g)throw new Error('找不到日期列（1、2、3…31），請確認是班表格式');
    IMP.sched={ym:g.ym,file:f.name,exact:true,rows:g.rows.map(x=>{const row={name:x.name,raw:x.cells,emp:'',cells:x.cells,note:'',exact:true};const id=matchEmp(x.name);row.emp=id;return row})}}
-  catch(e){IMP.err=e.message||String(e)}IMP.busy='';input.value='';render();return}IMP.busy=kind==='sched'?'正在讀取班表，約需 10–40 秒…':'正在讀取員工資料，約需 10–40 秒…';IMP.err='';render();
+  catch(e){IMP.err=e.message||String(e)}IMP.busy='';input.value='';render();return}
+ if(kind==='staff'&&/\.(xlsx|xlsm|xls|ods)$/i.test(f.name)){IMP.busy='正在讀取 Excel…';IMP.err='';render();
+  try{const R=await readSalFile(f);if(R.rows.length){const LOC=['外場','內場','公司','玉井廠','烘焙坊','包裝','工廠'];
+    IMP.staff={file:f.name,sal:true,sheets:R.sheets,years:[...new Set(R.rows.flatMap(r=>r.hist.map(h=>h.from)))].sort(),rows:R.rows.map(r=>{const m=fuzzyEmp(r.name,['外場','內場'].includes(r.dept)?r.dept:'__');return{...r,emp:m.id||'new',guess:m.guess,inc:!!m.id||['外場','內場'].includes(r.dept)}})};
+    IMP.busy='';input.value='';render();return}}catch(e){IMP.err=e.message||String(e)}IMP.busy='';if(IMP.err){input.value='';render();return}}
+ IMP.busy=kind==='sched'?'正在讀取班表，約需 10–40 秒…':'正在讀取員工資料，約需 10–40 秒…';IMP.err='';render();
  try{const part=await fileToPart(f);const r=await api({action:'ai',kind,ym:month,names:S.emps.map(e=>e.name),shifts:S.shifts.map(s=>s.c+'='+s.n),...part});
   if(kind==='sched'){const res=r.result||{};IMP.sched={ym:res.year&&res.month?res.year+'-'+pad(res.month):'',file:f.name,rows:(res.rows||[]).map(x=>{let raw=x.cells||{};if(Array.isArray(raw)){const o={};raw.forEach((v,k)=>{o[k+1]=v});raw=o}const row={name:String(x.name||''),raw,emp:'',cells:{},note:''};setImpEmp(row,matchEmp(x.name));return row})}}
   else IMP.staff={file:f.name,rows:(r.result.people||[]).map(x=>({...x,emp:matchEmp(x.name)||'new',inc:true}))}}
@@ -800,7 +825,13 @@ function vImp(){const n=dim(month),W='日一二三四五六';const empOpts=(sel,
  // 員工／薪資
  if(canPay){h+=`<div class="panel" style="margin-bottom:16px"><h3 style="font-size:20px;margin-bottom:6px">② 員工名冊／薪資單 → 員工資料</h3><p class="note" style="margin:0 0 8px">可上傳薪資單照片、PDF 或 Excel 名冊。已有的員工只更新讀到的欄位；名字對不到的可以新增。</p>
   <label class="btn" style="display:inline-flex;align-items:center">選擇員工／薪資檔案<input type="file" id="aiStaff" accept="image/*,.pdf,.xlsx,.xls,.csv" hidden ${IMP.busy?'disabled':''}></label>`;
-  if(IMP.staff){const R=IMP.staff;h+=`<div style="margin-top:12px"><p class="note">來源：${esc(R.file)}｜讀到 ${R.rows.length} 人</p><div class="scroll"><table class="lt"><thead><tr><th></th><th>姓名</th><th>對應</th><th>部門</th><th class="num">本薪／時薪</th><th>津貼</th><th>到職日</th><th class="num">勞保／健保</th></tr></thead><tbody>
+  if(IMP.staff&&IMP.staff.sal){const R=IMP.staff;const yl=R.years.map(f=>`${+f.slice(0,4)-1911}年（${f}起）`);
+   h+=`<div style="margin-top:12px"><p class="note">來源：${esc(R.file)}（Excel 直接讀取）｜工作表：${esc(R.sheets.join('、'))}｜讀到 ${R.rows.length} 人｜年度：${yl.join('、')}</p>
+   <p class="note" style="margin:0 0 6px">每個年度的薪資各自存起來，計薪時依月份自動套用（例如 116年的薪資從 ${esc(R.years[R.years.length-1])} 起算，之前的月份仍用前一年）。基本薪資以外的項目都當作經常性津貼（會算進加班費時薪和投保薪資），合作社除外；之後可在員工資料修改。預設只勾選系統裡已有的人和外場、內場新人，其他廠區的人請自行勾選。</p>
+   <div class="scroll"><table class="lt"><thead><tr><th></th><th>姓名（部門）</th><th>對應員工</th><th>到職日</th>${R.years.map((f,i)=>`<th class="num">${esc(yl[i])}<div class="note">基本薪資＋津貼＝合計</div></th>`).join('')}</tr></thead><tbody>
+   ${R.rows.map((r,i)=>`<tr><td><input type="checkbox" data-impinc="${i}" ${r.inc?'checked':''}></td><td><b>${esc(r.name)}</b><div class="note">${esc(r.dept)}</div></td><td><select data-impstaff="${i}" style="min-height:34px;padding:2px 4px;font-size:13px">${empOpts(r.emp,`<option value="new" ${r.emp==='new'?'selected':''}>＋新增員工</option>`)}</select>${r.guess?'<div style="font-size:12px;color:var(--ac);font-weight:600">名字不完全一樣，請確認</div>':''}</td><td>${esc(r.hire)}</td>${R.years.map(f=>{const x=r.hist.find(h=>h.from===f);if(!x)return '<td></td>';const al=x.al.reduce((s,y)=>s+y.a,0);return `<td class="num" title="${esc(x.al.map(y=>y.n+' '+y.a).join('、'))}">${fmt(x.base)}＋${fmt(al)}＝<b>${fmt(x.base+al)}</b></td>`}).join('')}</tr>`).join('')}
+   </tbody></table></div><div class="row" style="margin-top:8px"><button class="btn a" data-act="impStaff">套用勾選的資料</button><button class="btn" data-act="impStaffX">取消</button></div></div>`}
+  else if(IMP.staff){const R=IMP.staff;h+=`<div style="margin-top:12px"><p class="note">來源：${esc(R.file)}｜讀到 ${R.rows.length} 人</p><div class="scroll"><table class="lt"><thead><tr><th></th><th>姓名</th><th>對應</th><th>部門</th><th class="num">本薪／時薪</th><th>津貼</th><th>到職日</th><th class="num">勞保／健保</th></tr></thead><tbody>
    ${R.rows.map((r,i)=>`<tr><td><input type="checkbox" data-impinc="${i}" ${r.inc?'checked':''}></td><td><b>${esc(r.name)}</b></td><td><select data-impstaff="${i}" style="min-height:34px;padding:2px 4px;font-size:13px">${empOpts(r.emp,`<option value="new" ${r.emp==='new'?'selected':''}>＋新增員工</option>`)}</select></td><td>${esc(r.dept||'')}</td><td class="num">${r.type==='H'?esc(r.rate||'')+'／時':fmt(r.base||0)}</td><td>${(r.allowances||[]).map(a=>esc(a.n)+' '+fmt(a.a)).join('、')}</td><td>${esc(r.hire||'')}</td><td class="num">${r.lab?fmt(r.lab):''}${r.nhi?'／'+fmt(r.nhi):''}</td></tr>`).join('')}
    </tbody></table></div><div class="row" style="margin-top:8px"><button class="btn a" data-act="impStaff">套用勾選的資料</button><button class="btn" data-act="impStaffX">取消</button></div></div>`}
   h+=`</div>`}
@@ -830,6 +861,12 @@ function applyImpSched(){const R=IMP.sched;if(!R)return;S.sched[month]=S.sched[m
  R.rows.forEach(r=>{const e=S.emps.find(x=>x.id===r.emp);if(!e)return;const row=S.sched[month][e.id]=S.sched[month][e.id]||{};for(let d=1;d<=dim(month);d++){const raw=r.cells[d]??r.cells[String(d)];const c=mapCode(e,raw,d);if(c){row[d]={c};cnt++}}});
  IMP.sched=null;persist();tab='sched';sg='F';render();status('已套用 '+cnt+' 格，儲存中…')}
 function applyImpStaff(){const R=IMP.staff;if(!R)return;let add=0,upd=0;
+ if(R.sal){const DM={'外場':'外場','內場':'內場','公司':'管理','辦公室':'管理','玉井廠':'工廠','烘焙坊':'其他','包裝':'包裝','工廠':'工廠'};const cur=curYM();
+  R.rows.forEach((r,i)=>{if(!r.inc)return;let e=r.emp&&r.emp!=='new'?S.emps.find(x=>x.id===r.emp):null;
+   if(!e){const dept=DM[r.dept]||'其他',F=dept==='外場'||dept==='內場';e=normEmp({id:'e'+Date.now().toString(36)+i,name:r.name,dept,cat:F?'F':'G',flex:F?'4w':'',holMode:F?'swap':'double',def:(S.shifts.find(s=>s.c===(dept==='外場'?'外':dept==='內場'?'內':'包'))||S.shifts[0]||{}).c||''});S.emps.push(e);add++}else upd++;
+   const H=(Array.isArray(e.hist)?e.hist:[]).filter(x=>!r.hist.some(h=>h.from===x.from)).concat(r.hist.map(h=>({from:h.from,base:h.base,al:h.al.map(x=>({...x}))}))).sort((a,b)=>a.from.localeCompare(b.from));
+   e.hist=H;e.type='M';const now=payEntry(e,cur)||H[0];e.base=now.base;e.al=now.al.map(x=>({...x}));if(r.hire)e.hire=r.hire});
+  IMP.staff=null;persist();tab='emp';render();status(`薪資結構：新增 ${add} 人、更新 ${upd} 人，儲存中…`);return}
  R.rows.forEach((r,i)=>{if(!r.inc)return;const fields={};if(r.dept&&ROLES[r.dept])fields.dept=r.dept;if(r.type==='M'||r.type==='H')fields.type=r.type;['base','rate','lab','nhi','deps'].forEach(k=>{if(r[k]!==undefined&&r[k]!==null&&r[k]!==''&&isFinite(+r[k]))fields[k]=+r[k]});if(Array.isArray(r.allowances)&&r.allowances.length)fields.al=r.allowances.filter(a=>a&&a.n).map(a=>({n:String(a.n),a:+a.a||0,r:1}));if(r.hire&&/^\d{4}-\d{2}-\d{2}$/.test(r.hire))fields.hire=r.hire;
   if(r.emp&&r.emp!=='new'){const e=S.emps.find(x=>x.id===r.emp);if(e){Object.assign(e,fields);upd++}}
   else{S.emps.push(normEmp({id:'e'+Date.now().toString(36)+i,name:String(r.name||'未命名'),dept:fields.dept||'其他',cat:'G',def:S.shifts[0]?.c||'',...fields}));add++}});
