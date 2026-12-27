@@ -316,9 +316,9 @@ function smartFill(ym,grp){const EMS=EM(ym).map(e=>{const g=e.dept==='外場'||e
  // 整月平均：每輪每人排一天休，挑當天上班人數最多（休的人最少）的平日，讓每天人數接近
  const KG=Object.fromEntries(keyGap(ym).map(x=>[x.g,x]));const baseN=e=>{const m=smOf(e);return m==='minus1'?1:m==='minus2'?2:0};
  // 主管先少休：一般人員少休 N-1 天；主管先排 N-1 天，排不開才少到 N 天（應休全休時，主管最多少到平日排不下的天數）
- // 主管先少休：主管先少休 1 天（應休全休時不少休），一般人員先挑日子、試著休滿；
- // 排不開時主管再少，最多少到 N 天；主管少到 N 天還不夠，一般人員才少休，最多少 N-1 天
- const shortN=(e,isKey)=>kfOf(e)?(isKey&&baseN(e)>0?1:0):baseN(e);
+ // 主管先少休（N＝少休天數）：主管目標少 N-1 天、最多少 N 天；一般人員目標休滿、最多少 N-1 天
+ // 例：少休兩天＋主管先少休 → 主管 9～10 天、一般人員 10～11 天；少休一天＋主管先少休 → 主管 10～11 天、一般人員 11 天
+ const shortN=(e,isKey)=>kfOf(e)?(isKey?Math.max(0,baseN(e)-1):0):baseN(e);
  const floorN=(e,isKey)=>{const N=baseN(e);if(!kfOf(e))return N;if(!isKey)return Math.max(0,N-1);return N>0?N:(KG[gOf(e)]?KG[gOf(e)].per:0)};
  const P=F.map((e,ei)=>{const g=gOf(e),row=sc[e.id],isKey=KEY[e.dept]?.includes(e.role);const preTot=[...Array(n)].filter((_,i)=>row[i+1]&&['休','例'].includes(row[i+1].c)).length;
   return{e,ei,g,row,isKey,preTot,need:Math.max(0,red.length-shortN(e,isKey)-preTot),got:0,auto:new Set()}}).map(p=>(p.need0=p.need,p.floor=Math.max(0,red.length-floorN(p.e,p.isKey)-p.preTot),p));
@@ -347,8 +347,12 @@ function smartFill(ym,grp){const EMS=EM(ym).map(e=>{const g=e.dept==='外場'||e
    if(size[f.g]-offCnt[d][f.g]>=minOf(f.g)&&okDay(d,g,p.isKey)){f.row[d]={c:codeOf(g),sw:1};return true}
    offCnt[d][f.g]--;offCnt[d][g]++}
   return false};
+ // 分層排休：先讓每個人排到最低天數（主管先少休時：主管少 N 天、一般人員少 N-1 天），再讓一般人員休滿，最後才補主管
+ const flA=p=>Math.max(0,Math.min(p.need,red.length-floorN(p.e,p.isKey)-p.preTot));
+ const TIERS=[p=>flA(p),p=>p.isKey&&kfOf(p.e)?flA(p):p.need,p=>p.need];
+ for(const capOf of TIERS)
  for(let round=0;round<40;round++){let any=false;
-  for(const p of P){if(p.got>=p.need)continue;any=true;
+  for(const p of P){if(p.got>=Math.min(p.need,capOf(p)))continue;any=true;
    const cw=wdays.filter(d=>free(p.row,d));let d=cw.filter(x=>okDay(x,p.g,p.isKey)).sort((a,b)=>pscore(p,a)-pscore(p,b))[0];
    if(d==null&&canRed(p)){const r=red.filter(x=>free(p.row,x)&&okDay(x,p.g,p.isKey)).sort((a,b)=>pscore(p,a)-pscore(p,b))[0];if(r!=null)d=r}
    if(d==null)for(const x of cw.slice().sort((a,b)=>pscore(p,a)-pscore(p,b)))if(supTry(p,x)){d=x;break}
@@ -371,7 +375,7 @@ function smartFill(ym,grp){const EMS=EM(ym).map(e=>{const g=e.dept==='外場'||e
  // 最後調整：把休假從人少的日子移到人多的日子（📌預約休假與每週固定休不動），讓每天人數平均且符合最低人數
  {const mr=Math.max(3,+(R0.maxRun||6));const GS=['外場','內場'].filter(g=>size[g]>0);
   const wk=(d,g)=>wdays.includes(d)?size[g]-offCnt[d][g]:size[g]-redCnt[d][g];
-  const dayV=d=>{if(!wdays.includes(d))return 0;let v=0;for(const g of GS)v+=Math.max(0,minOf(g)-wk(d,g));
+  const dayV=d=>{if(!wdays.includes(d))return 0;let v=0;for(const g of GS){v+=Math.max(0,minOf(g)-wk(d,g));if(keyTot[g]>1&&keyOff[d][g]>=keyTot[g])v+=3}
    if(LK&&size['內場']&&size['外場']){const fw=wk(d,'外場'),bw=wk(d,'內場');const lf=LF(d);if(bw<=LK.back&&fw<lf)v+=lf-fw}return v};
   const runOk=p=>{let run=tailOf(p.e,ym).t;for(let d=1;d<=n;d++){if(p.row[d]&&shiftOf(p.row[d].c)){run++;if(run>mr)return false}else run=0}return true};
   const keyOk=(p,d)=>!p.isKey||keyTot[p.g]<=1||(wdays.includes(d)?keyOff[d][p.g]:keyRed[d][p.g])<keyTot[p.g]-1;
@@ -443,6 +447,18 @@ function smartFill(ym,grp){const EMS=EM(ym).map(e=>{const g=e.dept==='外場'||e
      if(moved)break}
     if(moved)break}
    if(!moved)break}}
+ // 主管之間休假不一樣多時，職位高的少休（例如主廚 9 天、副主廚 10 天；經理≤店長≤副店長）
+ {const mr=Math.max(3,+(R0.maxRun||6));const isO=c=>c&&['休','例'].includes(c.c);const cnt=p=>Object.values(p.row).filter(isO).length;
+  const runOk=p=>{let run=tailOf(p.e,ym).t;for(let d=1;d<=n;d++){if(p.row[d]&&shiftOf(p.row[d].c)){run++;if(run>mr)return false}else run=0}return true};
+  const rank=p=>{const k=KEY[p.e.dept]||[];const i=k.indexOf(p.e.role);return i<0?99:i};
+  for(let it=0;it<30;it++){let moved=false;
+   for(const g of['外場','內場']){const ks=P.filter(p=>p.g===g&&p.isKey).sort((a,b)=>rank(a)-rank(b));
+    for(let i=0;i<ks.length&&!moved;i++)for(let j=i+1;j<ks.length&&!moved;j++){const hi=ks[i],lo=ks[j];if(cnt(hi)<=cnt(lo))continue;
+     for(const d of [...hi.auto]){if(!wdays.includes(d)||!isO(hi.row[d])||!free(lo.row,d))continue;
+      const oh=hi.row[d],ol=lo.row[d];hi.row[d]={c:hi.e.def};lo.row[d]={c:'休'};
+      if(runOk(hi)){hi.auto.delete(d);lo.auto.add(d);hi.got--;lo.got++;moved=true;break}
+      hi.row[d]=oh;lo.row[d]=ol}}}
+   if(!moved)break}}
  for(const g of['外場','內場']){const ps=P.filter(p=>p.g===g);const actO=p=>Object.values(p.row).filter(c=>c&&['休','例'].includes(c.c)).length,fl=p=>red.length-floorN(p.e,p.isKey);const lack=ps.filter(p=>actO(p)<fl(p));if(!lack.length)continue;
   const max=Math.max(...lack.map(p=>fl(p)-actO(p)));
   warn.unshift(smOf(ps[0].e)!=='full'||kfOf(ps[0].e)?`${g}：已選「${smLabel(ps[0].e)}」，平日仍排不開（假日不排休），${lack.map(p=>p.e.name).join('、')} 還少休假。請取消部分📌預約休假、調整人數規則，或手動處理`
@@ -499,7 +515,7 @@ function vSched(){if(ptFill(month))setTimeout(persist,0);
  let h=`<div class="row" style="justify-content:space-between"><h2 style="font-size:24px">${ym.replace('-',' 年 ')} 月排班</h2><div class="row noprint"><button class="btn" data-act="xlsx" ${sc?'':'disabled'}>匯出 Excel</button><button class="btn" data-act="print" ${sc?'':'disabled'}>列印／存 PDF</button><button class="btn" data-act="auto">${sc?'重新自動排班':'自動排班'}（${sg==='F'?'餐飲部':'一般人員'}）</button><button class="btn" data-act="shifts">班別設定</button></div></div>`;
  if(S.draft&&S.draft[ym])h+=`<div class="panel noprint" style="margin:10px 0;border-color:var(--ac)"><b>這是系統自動產生的暫定班表</b>（${esc(S.draft[ym])} 產生）。📌 固定的格子和每週固定休都已套用；調整完成後請按「確認班表」。<div class="row" style="margin-top:6px"><button class="btn a" data-act="confirmDraft">確認班表</button></div></div>`;
  if(sg==='F'&&sc){const sm=(S.rules.short||{});const tg=(dp)=>`<span class="row" style="gap:6px;flex-wrap:nowrap"><b style="font-size:14px;min-width:2.5em">${dp}</b>${Object.entries(SMN).map(([k,l])=>`<button class="chip" data-short="${dp}|${k}" aria-pressed="${smOf({dept:dp})===k}">${l}</button>`).join('')}<span style="color:var(--mut)">＋</span><button class="chip" data-short="${dp}|key" aria-pressed="${kfOf({dept:dp})}">主管先少休</button></span>`;const KGv=keyGap(month);
-  h+=`<div class="panel noprint" style="margin:10px 0;padding:10px 14px"><div class="row" style="gap:10px 24px"><span style="font-size:14px;font-weight:600">休不滿時：</span>${tg('外場')}${tg('內場')}</div><p class="note" style="margin:6px 0 0">「應休全休」：休滿紅日天數（假日不排休，平日排不開就列出少休）。「少休一天／兩天」：每人少排一天／兩天。「主管先少休」可以和前面任一項一起選：主管先少休 1 天（應休全休時不少），一般人員先排、試著休滿；排不開時主管最多少到前面選的天數，主管少到上限還不夠，一般人員才少休（最多少選的天數減 1）。國定假日沒補休的天數自動加發工資（§39）。按了會重新自動排班（📌 固定的不變）。</p>${KGv.map(x=>`<div class="warn" style="margin-top:8px">${x.g}提醒：${esc(x.names.join('、'))} 不能同一天休，本月平日只有 ${x.wd} 天，主管應休合計 ${x.need} 天，平日最多只能排 ${x.cap} 天，至少要少休 ${x.short} 天（每人約 ${x.per} 天）。建議選「主管先少休」或「少休兩天」。</div>`).join('')}</div>`}
+  h+=`<div class="panel noprint" style="margin:10px 0;padding:10px 14px"><div class="row" style="gap:10px 24px"><span style="font-size:14px;font-weight:600">休不滿時：</span>${tg('外場')}${tg('內場')}</div><p class="note" style="margin:6px 0 0">「應休全休」：休滿紅日天數（假日不排休，平日排不開就列出少休）。「少休一天／兩天」：每人少排一天／兩天。「主管先少休」可以和前面任一項一起選：主管最多少休選的天數、一般人員最多少休選的天數減 1，排不開時先讓主管少。例：少休兩天＋主管先少休＝主管 9～10 天、一般人員 10～11 天；少休一天＋主管先少休＝主管 10～11 天、一般人員 11 天。國定假日沒補休的天數自動加發工資（§39）。按了會重新自動排班（📌 固定的不變）。</p>${KGv.map(x=>`<div class="warn" style="margin-top:8px">${x.g}提醒：${esc(x.names.join('、'))} 不能同一天休，本月平日只有 ${x.wd} 天，主管應休合計 ${x.need} 天，平日最多只能排 ${x.cap} 天，至少要少休 ${x.short} 天（每人約 ${x.per} 天）。建議選「主管先少休」或「少休兩天」。</div>`).join('')}</div>`}
  if(autoWarn.length&&autoWarnG===sg)h+=`<div class="panel" style="margin:10px 0"><b>自動排班結果</b>${autoWarn[0]==='OK'?`<p class="okk" style="margin:6px 0 0">${sg==='F'?'每位餐飲員工都排好本月休假，平日人數與主管規則都符合。':'一般人員已依行事曆排好（遇紅就休；紅日上班者平日輪休）。'}</p>`:autoWarn.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}</div>`;
  if(!loaded.cfg||!loaded.staff)return h+`<div class="panel" style="margin-top:14px"><p>資料載入中…</p></div>`;
  if(!S.emps.length)return h+`<div class="panel" style="margin-top:14px"><p>還沒有員工資料。${canPay?'第一次使用請到「設定與法規」→「匯入備份」載入初始資料，或到「員工」頁新增。':'請會計先匯入初始資料，或到「員工」頁新增。'}</p></div>`;
