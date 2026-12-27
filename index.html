@@ -134,7 +134,11 @@ const bkOn=(ym,list,d)=>list.some(e=>{const c=((S.sched[ym]||{})[e.id]||{})[d];r
 const linkFront=(ym,d,list)=>{const L=linkR();return L?L.front-(bkOn(ym,list||bkList(ym),d)?1:0):0};
 // PT 兼職：班表上空白的格子自動照每週固定班補上（不改已經排過或📌的格子）
 const ptOff=(w,i)=>{const ord=[1,2,3,4,5,6,0].filter(k=>!w[k]);return ord[0]===i?'例':'休'};
-function ptFill(ym){if(!S.sched[ym])return false;let ch=false;const n=dim(ym);
+// 鎖定班表：手動鎖定的月份，或已經過去的月份（除非手動解除），不能自動排班或修改
+const curYM=()=>{const t=new Date();return t.getFullYear()+'-'+pad(t.getMonth()+1)};
+const isLocked=ym=>{const L=S.locked||{};return L[ym]===true||(L[ym]!==false&&ym<curYM())};
+function toast(msg){let el=document.getElementById('toast');if(!el){el=document.createElement('div');el.id='toast';el.setAttribute('role','status');el.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#141210;color:#fff;padding:10px 16px;border-radius:10px;z-index:99;font-size:15px;max-width:90vw;box-shadow:0 4px 14px rgba(0,0,0,.25)';document.body.appendChild(el)}el.textContent=msg;el.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>el.style.display='none',3200)}
+function ptFill(ym){if(!S.sched[ym]||isLocked(ym))return false;let ch=false;const n=dim(ym);
  for(const e of S.emps){if(!e.pt)continue;const w=e.wk||PT_WK;for(const x of PT_SH){const y=S.shifts.find(y=>y.c===x.c);if(!y&&w.includes(x.c)){S.shifts.push({...x});ch=true}else if(y&&x.g&&!y.g){y.g=x.g;ch=true}}
   const row=S.sched[ym][e.id]=S.sched[ym][e.id]||{};for(let d=1;d<=n;d++){if(row[d])continue;const k=w[wd(ym,d)];row[d]={c:k&&shiftOf(k)?k:ptOff(w,wd(ym,d))};ch=true}}
  return ch}
@@ -145,7 +149,7 @@ let sg='F',autoWarnG='F';let S={v:7,company:'',jobRate:.0021,rules:{front:4,back
 let cfg={name:'',pin:''},me=null,canPay=false,loaded={cfg:false,staff:false,sched:false},docs={},staffDocs=[],payMap={},flushT=null,writing=false,pendingRender=false,dirtyLocal=false;
 const STAFF_F=['name','dept','role','cat','def','sup','pt','wk','off1','off2','redOff','flex','holMode','hire','fixOff'],PAY_F=['type','base','rate','al','lab','nhi','pen','deps','self'];
 const pick=(o,f)=>{const r={};for(const k of f)r[k]=o[k]??'';return r};
-function stateDocs(){const out={};out['cfg/main']={company:S.company||'',shifts:S.shifts,hol:S.hol,dt:S.dt||{},rules:S.rules,jobRate:S.jobRate,cyc:S.cyc||'',draft:S.draft||{},mdept:S.mdept||{}};
+function stateDocs(){const out={};out['cfg/main']={company:S.company||'',shifts:S.shifts,hol:S.hol,dt:S.dt||{},rules:S.rules,jobRate:S.jobRate,cyc:S.cyc||'',draft:S.draft||{},mdept:S.mdept||{},locked:S.locked||{}};
  S.emps.forEach((e,i)=>{out['staff/'+e.id]={...pick(e,STAFF_F),ord:i};if(canPay)out['pay/'+e.id]=pick(e,PAY_F)});
  for(const ym in S.sched)for(const id in S.sched[ym])if(S.emps.some(e=>e.id===id))out[`sched/${ym}__${id}`]={ym,emp:id,row:S.sched[ym][id]};
  if(canPay)for(const ym in S.adj)for(const id in S.adj[ym])out[`adj/${ym}__${id}`]={ym,emp:id,...S.adj[ym][id]};
@@ -167,7 +171,7 @@ async function flush(){if(writing){flushT=setTimeout(flush,500);return}writing=t
  writing=false}
 function mergeEmps(){S.emps=staffDocs.map(x=>normEmp({...x,...(payMap[x.id]||{})}))}
 function scheduleRender(){if($('#dlg').open||(document.activeElement&&document.activeElement.closest('#app')&&/INPUT|SELECT/.test(document.activeElement.tagName))){pendingRender=true;return}const y=scrollY;render();scrollTo(0,y)}
-function applyLoad(r,ym){const d=r.docs||{};const c=d['cfg/main'];if(c)Object.assign(S,{company:c.company||'',shifts:c.shifts||[],hol:c.hol||{},dt:c.dt||{},rules:c.rules||{front:4,back:2},jobRate:c.jobRate??.0021,cyc:c.cyc||'',draft:c.draft||{},mdept:c.mdept||{}});
+function applyLoad(r,ym){const d=r.docs||{};const c=d['cfg/main'];if(c)Object.assign(S,{company:c.company||'',shifts:c.shifts||[],hol:c.hol||{},dt:c.dt||{},rules:c.rules||{front:4,back:2},jobRate:c.jobRate??.0021,cyc:c.cyc||'',draft:c.draft||{},mdept:c.mdept||{},locked:c.locked||{}});
  staffDocs=Object.keys(d).filter(k=>k.startsWith('staff/')).map(k=>({id:k.slice(6),...d[k]})).sort((a,b)=>(a.ord||0)-(b.ord||0));
  payMap={};for(const k in d)if(k.startsWith('pay/'))payMap[k.slice(4)]=d[k];mergeEmps();
  const m={};for(const k in d)if(k.startsWith('sched/'+ym+'__'))m[d[k].emp]=d[k].row||{};if(Object.keys(m).length)S.sched[ym]=m;else delete S.sched[ym];
@@ -584,7 +588,8 @@ function cellMark(c){if(!c)return'';const parts=[];if(c.fix)parts.push('📌');i
  if(x>0&&!(c.h!=null&&c.h!==''))parts.push('+'+(x===0.5?'½':Math.round(x*10)/10)+'h');if(c.pl&&+c.plh)parts.push(c.pl+(+c.plh)+'h');return parts.length?`<small class="mk">${parts.join(' ')}</small>`:''}
 function vSched(){if(ptFill(month))setTimeout(persist,0);
  const ym=month,EMS=EM(month),n=dim(ym),sc=S.sched[ym];const W='日一二三四五六';
- let h=`<div class="row" style="justify-content:space-between"><h2 style="font-size:24px">${ym.replace('-',' 年 ')} 月排班</h2><div class="row noprint"><button class="btn" data-act="xlsx" ${sc?'':'disabled'}>匯出 Excel</button><button class="btn" data-act="print" ${sc?'':'disabled'}>列印／存 PDF</button><button class="btn" data-act="auto">${sc?'重新自動排班':'自動排班'}（${sg==='F'?'餐飲部':'一般人員'}）</button><button class="btn" data-act="shifts">班別設定</button></div></div>`;
+ let h=`<div class="row" style="justify-content:space-between"><h2 style="font-size:24px">${ym.replace('-',' 年 ')} 月排班</h2><div class="row noprint"><button class="btn" data-act="xlsx" ${sc?'':'disabled'}>匯出 Excel</button><button class="btn" data-act="print" ${sc?'':'disabled'}>列印／存 PDF</button>${sc?`<button class="btn" data-act="lock" aria-pressed="${isLocked(ym)}">${isLocked(ym)?'🔓 解除鎖定':'🔒 鎖定本月班表'}</button>`:''}<button class="btn" data-act="auto" ${isLocked(ym)?'disabled title="本月已鎖定"':''}>${isLocked(ym)?'已鎖定':sc?'重新自動排班':'自動排班'}（${sg==='F'?'餐飲部':'一般人員'}）</button><button class="btn" data-act="shifts">班別設定</button></div></div>`;
+ if(sc&&isLocked(ym))h+=`<div class="panel noprint" style="margin:10px 0;border-color:#141210;background:#f3efe8"><b>🔒 ${ym.replace('-',' 年 ')} 月班表已鎖定</b>：不能自動排班，也不能點格子修改，避免排別的月份時不小心改到。${(S.locked||{})[ym]===true?'':'（已經過去的月份會自動鎖定）'}要修改請按上方「🔓 解除鎖定」。</div>`;
  if(S.draft&&S.draft[ym])h+=`<div class="panel noprint" style="margin:10px 0;border-color:var(--ac)"><b>這是系統自動產生的暫定班表</b>（${esc(S.draft[ym])} 產生）。📌 固定的格子和每週固定休都已套用；調整完成後請按「確認班表」。<div class="row" style="margin-top:6px"><button class="btn a" data-act="confirmDraft">確認班表</button></div></div>`;
  if(sg==='F'&&sc){const sm=(S.rules.short||{});const tg=(dp)=>`<span class="row" style="gap:6px;flex-wrap:nowrap"><b style="font-size:14px;min-width:2.5em">${dp}</b>${Object.entries(SMN).map(([k,l])=>`<button class="chip" data-short="${dp}|${k}" aria-pressed="${smOf({dept:dp})===k}">${l}</button>`).join('')}<span style="color:var(--mut)">＋</span><button class="chip" data-short="${dp}|key" aria-pressed="${kfOf({dept:dp})}">主管先少休</button></span>`;const KGv=keyGap(month);
   h+=`<div class="panel noprint" style="margin:10px 0;padding:10px 14px"><div class="row" style="gap:10px 24px"><span style="font-size:14px;font-weight:600">休不滿時：</span>${tg('外場')}${tg('內場')}</div><p class="note" style="margin:6px 0 0">「應休全休」：休滿紅日天數（假日不排休，平日排不開就列出少休）。「少休一天／兩天」：每人少排一天／兩天。「主管先少休」可以和前面任一項一起選：主管最多少休選的天數、一般人員最多少休 1 天，一般人員先排、排不開時先讓主管少；主管之間職位高的少休。例：少休兩天＋主管先少休＝主管 9～10 天、一般人員 10～11 天；少休一天＋主管先少休＝主管 10～11 天、一般人員 10～11 天。國定假日沒補休的天數自動加發工資（§39）。按了會重新自動排班（📌 固定的不變）。</p>${KGv.map(x=>`<div class="warn" style="margin-top:8px">${x.g}提醒：${esc(x.names.join('、'))} 不能同一天休，本月平日只有 ${x.wd} 天，主管應休合計 ${x.need} 天，平日最多只能排 ${x.cap} 天，至少要少休 ${x.short} 天（每人約 ${x.per} 天）。建議選「主管先少休」或「少休兩天」。</div>`).join('')}</div>`}
@@ -853,7 +858,7 @@ function render(){$('#ttl').textContent=(S.company||'')+' 排班與薪資';docum
  const app=$('#app');const keep=tab===render._t&&month===render._m?[...app.querySelectorAll('.scroll')].map(x=>x.scrollLeft):[];const sy=window.scrollY;render._t=tab;render._m=month;
  app.innerHTML=tab==='sched'?vSched():tab==='pay'?vPay():tab==='quick'?vQuick():tab==='emp'?vEmp():tab==='imp'?vImp():vSet();if(tab==='quick')qOut();
  if(keep.length){app.querySelectorAll('.scroll').forEach((x,i)=>{if(keep[i])x.scrollLeft=keep[i]});window.scrollTo(0,sy)}}
-function cellDlg(eid,d){const row=S.sched[month][eid],c=row[d]||{c:''};const e=S.emps.find(x=>x.id===eid);
+function cellDlg(eid,d){if(isLocked(month)){toast(`${month} 班表已鎖定`);return}const row=S.sched[month][eid],c=row[d]||{c:''};const e=S.emps.find(x=>x.id===eid);
  const ck=(k,l)=>`<label class="row" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" name="${k}" ${c[k]?'checked':''}>${l}</label>`;
  $('#dlg').innerHTML=`<form method="dialog" id="cf"><h2>${esc(e.name)}｜${month}-${pad(d)}</h2><p class="note" style="margin:0">${e.cat==='F'?'餐飲員工':'一般員工'}｜行事曆：${DTN[dtype(S,month,d)]}</p>
  <label class="f"><span>班別／假別</span><select name="c"><option value="">（空白）</option>${S.shifts.map(s=>`<option value="${esc(s.c)}" ${s.c===c.c?'selected':''}>${esc(s.c)} ${esc(s.n)} ${esc(s.s)}–${esc(s.e)}（用餐 ${+s.m||0}＋休息 ${+s.r||0} 分）</option>`).join('')}${Object.keys(LEAVE).map(k=>`<option value="${k}" ${k===c.c?'selected':''}>${k} ${LEAVE[k]}</option>`).join('')}</select></label>
@@ -912,16 +917,17 @@ document.addEventListener('click',ev=>{const t=ev.target.closest('button,td.c,th
  if(t.dataset.attview){viewAtt(t.dataset.attview);return}if(t.dataset.attdel){delAtt(t.dataset.attdel,t);return}
  if(t.dataset.short){const[dp,v]=t.dataset.short.split('|');const kf=kfOf({dept:dp});
   if(v==='key')S.rules.keyFirst={...(S.rules.keyFirst||{}),[dp]:!kf};else S.rules.keyFirst={...(S.rules.keyFirst||{}),[dp]:kf};
-  S.rules.short={...(S.rules.short||{}),[dp]:v==='key'?smOf({dept:dp}):v};loadPrev(month).then(()=>{autoWarn=smartFill(month,'F');if(!autoWarn.length)autoWarn=['OK'];autoWarnG='F';persist();render()});return}
+  S.rules.short={...(S.rules.short||{}),[dp]:v==='key'?smOf({dept:dp}):v};if(isLocked(month)){persist();render();toast(`設定已儲存；${month} 已鎖定，不會重排。切到要排的月份再按自動排班`);return}loadPrev(month).then(()=>{autoWarn=smartFill(month,'F');if(!autoWarn.length)autoWarn=['OK'];autoWarnG='F';persist();render()});return}
  if(false){if(!autoWarn.length)autoWarn=['OK'];autoWarnG='F';persist();render();return}
  if(t.dataset.act==='xlsx'){exportXlsx();return}if(t.dataset.act==='print'){window.print();return}
+ if(t.dataset.act==='lock'){const L={...(S.locked||{})};const was=isLocked(month);L[month]=!was;S.locked=L;persist();toast(was?`${month} 已解除鎖定，可以修改`:`${month} 已鎖定`);render();return}
  if(t.dataset.act==='confirmDraft'){const d={...(S.draft||{})};delete d[month];S.draft=d;persist();render();return}
  if(t.dataset.act==='impSched'){applyImpSched();return}if(t.dataset.act==='impSchedX'){IMP.sched=null;render();return}
  if(t.dataset.act==='impAllNew'){IMP.sched.rows.forEach(r=>{if(!r.emp&&r.name)setImpEmp(r,'new')});render();return}
  if(t.dataset.act==='impStaff'){applyImpStaff();return}if(t.dataset.act==='impStaffX'){IMP.staff=null;render();return}
  if(t.dataset.sg){sg=t.dataset.sg;brush=sg==='F'?'外':'包';render();return}
  if(t.dataset.brush!=null){brush=t.dataset.brush;document.querySelectorAll('[data-brush]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.brush===brush));return}
- if(t.matches('td.c')){const{e,d}=t.dataset;if(brush==='*')return cellDlg(e,+d);const row=S.sched[month][e]=S.sched[month][e]||{};if(brush==='')delete row[d];
+ if(t.matches('td.c')){if(isLocked(month)){toast(`${month} 班表已鎖定，要修改請先按「🔓 解除鎖定」`);return}const{e,d}=t.dataset;if(brush==='*')return cellDlg(e,+d);const row=S.sched[month][e]=S.sched[month][e]||{};if(brush==='')delete row[d];
   else if(brush[0]==='+'||brush[0]==='@'){const emp=S.emps.find(x=>x.id===e);let c=row[d];
    if(brush==='@pinoff'){c=row[d]={c:'休',fix:1}}
    else if(brush==='@pin'){if(!c)return;c.fix=c.fix?undefined:1}
@@ -941,7 +947,7 @@ document.addEventListener('click',ev=>{const t=ev.target.closest('button,td.c,th
  if(t.dataset.mv){const i=S.emps.findIndex(x=>x.id===t.dataset.mv),j=i+(+t.dataset.dir);if(i>=0&&j>=0&&j<S.emps.length){[S.emps[i],S.emps[j]]=[S.emps[j],S.emps[i]];persist();render()}return}
  if(t.dataset.rmhol){delete S.hol[t.dataset.rmhol];persist();render();return}
  const a=t.dataset.act;
- if(a==='auto'){if(S.sched[month]&&!t.dataset.sure){t.dataset.sure=1;t.textContent='再按一次：覆蓋本月班表';return}t.disabled=true;t.textContent='讀取上個月班表…';const g0=sg,m0=month;loadPrev(m0).then(()=>{if(m0!==month)return;autoWarn=smartFill(m0,g0);if(!S.sched[prevYM(m0)])autoWarn.unshift('找不到上個月的班表，月初的連續上班天數沒有接上個月計算');if(!autoWarn.length)autoWarn=['OK'];autoWarnG=g0;persist();render()})}
+ if(a==='auto'){if(isLocked(month)){toast(`${month} 班表已鎖定，要重排請先解除鎖定`);return}if(S.sched[month]&&!t.dataset.sure){t.dataset.sure=1;t.textContent='再按一次：覆蓋本月班表';return}t.disabled=true;t.textContent='讀取上個月班表…';const g0=sg,m0=month;loadPrev(m0).then(()=>{if(m0!==month)return;autoWarn=smartFill(m0,g0);if(!S.sched[prevYM(m0)])autoWarn.unshift('找不到上個月的班表，月初的連續上班天數沒有接上個月計算');if(!autoWarn.length)autoWarn=['OK'];autoWarnG=g0;persist();render()})}
  else if(a==='shifts')shiftDlg();
  else if(a==='addEmp')empDlg(null);
  else if(a==='addHol'){const d=$('#hd').value,n=$('#hn').value.trim();if(d){S.hol[d]=n||'國定假日';persist();render()}}
