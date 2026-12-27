@@ -459,6 +459,78 @@ function smartFill(ym,grp){const EMS=EM(ym).map(e=>{const g=e.dept==='外場'||e
       if(runOk(hi)){hi.auto.delete(d);lo.auto.add(d);hi.got--;lo.got++;moved=true;break}
       hi.row[d]=oh;lo.row[d]=ol}}}
    if(!moved)break}}
+ // ===== 最佳化（參考市售排班系統的做法：硬性規則＋軟性偏好，用評分找最好的班表）=====
+ // 硬性：每場最低人數、內場 2 人時外場人數、每天有主管、最多連續上班天數、📌不動
+ // 軟性：休假天數在範圍內（主管先少休時主管先讓）、職位高的少休、同職級平均、每天人數平均、紅日盡量不休
+ // 用模擬退火法反覆調整，同樣的資料每次排出來都一樣
+ const OPT=(()=>{const mr=Math.max(3,+(R0.maxRun||6)),G2=['外場','內場'].filter(g=>size[g]>0);if(!G2.length)return null;
+  const isO=c=>c&&['休','例'].includes(c.c);const isRedD=d=>!wdays.includes(d);
+  const gi=g=>g==='外場'?0:1;
+  const M=P.filter(p=>G2.includes(p.g)).map(p=>{const m={p,days:[],off:new Uint8Array(n+1),mut:new Uint8Array(n+1),fixOff:0,fixRedOff:0,tail:tailOf(p.e,ym).t,
+    T:red.length-shortN(p.e,p.isKey),F:red.length-floorN(p.e,p.isKey),allow:+(p.e.redOff||0),kf:kfOf(p.e),gk:gi(p.g)};
+   for(let d=1;d<=n;d++){const c=p.row[d];if(c&&!c.fix&&!c.sw&&(p.auto.has(d)||free(p.row,d))){m.days.push(d);m.mut[d]=1;m.off[d]=isO(c)?1:0}else if(isO(c)){m.fixOff++;if(isRedD(d))m.fixRedOff++}}
+   m.allow=Math.max(0,m.allow-m.fixRedOff);return m});
+  if(!M.some(m=>m.days.length))return null;
+  const MI=new Set(M.map(m=>m.p.e.id));
+  // 不會變動的上班人數（其他人、PT、📌、出差不算）
+  const base=[...Array(n+1)].map(()=>[0,0]),kbase=[...Array(n+1)].map(()=>[0,0]);
+  const cg=(c,g0)=>{const x=codeG(c.c);return x||g0};
+  for(const e of EMS){const row=sc[e.id];if(!row)continue;const mm=MI.has(e.id)?M.find(m=>m.p.e.id===e.id):null;
+   for(let d=1;d<=n;d++){if(mm&&mm.mut[d])continue;const c=row[d];if(!c||!shiftOf(c.c)||c.c==='差')continue;const g=cg(c,gOf(e));if(!G2.includes(g))continue;base[d][gi(g)]++;
+    if(mm&&mm.p.isKey&&gOf(e)===g)kbase[d][gi(g)]++}}
+  const rank=m=>{const k=KEY[m.p.e.dept]||[];const i=k.indexOf(m.p.e.role);return i<0?99:i};
+  const keysBy=[0,1].map(k=>M.filter(m=>m.p.isKey&&m.gk===k).sort((a,b)=>rank(a)-rank(b)));
+  const hasKey=[0,1].map(k=>keyTot[['外場','內場'][k]]>1);
+  const LKr=linkR();const LFd=[...Array(n+1)].map((_,d)=>d&&LKr?LF(d):0);
+  const W=[...Array(n+1)].map(()=>[0,0]),K=[...Array(n+1)].map(()=>[0,0]);
+  const score=()=>{let s=0;
+   for(let d=1;d<=n;d++){W[d][0]=base[d][0];W[d][1]=base[d][1];K[d][0]=kbase[d][0];K[d][1]=kbase[d][1]}
+   const tot=[];
+   for(const m of M){let t=m.fixOff,ro=0,run=m.tail;
+    for(let d=1;d<=n;d++){let w;if(m.mut[d]){w=!m.off[d];if(m.off[d]){t++;if(isRedD(d))ro++}if(w){W[d][m.gk]++;if(m.p.isKey)K[d][m.gk]++}}else{const c=m.p.row[d];w=c&&shiftOf(c.c)}
+     if(w){run++;if(run>mr)s+=1000}else run=0}
+    if(ro>m.allow)s+=700*(ro-m.allow);
+    if(t<m.F)s+=250*(m.F-t);if(t<m.T)s+=(m.kf&&m.p.isKey?15:60)*(m.T-t);if(t>m.T)s+=220*(t-m.T);
+    tot.push(t)}
+   for(let d=1;d<=n;d++){const wd_=!isRedD(d);
+    for(const g of G2){const k=gi(g),sh=minOf(g)-W[d][k];if(sh>0)s+=1000*sh;if(hasKey[k]&&K[d][k]===0)s+=1000}
+    if(wd_&&LKr&&size['內場']&&size['外場']&&W[d][1]<=LKr.back&&W[d][0]<LFd[d])s+=1000*(LFd[d]-W[d][0])}
+   // 每天人數平均（平日）
+   for(const g of G2){const k=gi(g);let sum=0,sq=0;for(const d of wdays){sum+=W[d][k];sq+=W[d][k]*W[d][k]}if(wdays.length)s+=3*(sq-sum*sum/wdays.length)}
+   // 同職級平均、職位高的少休
+   const cls={};M.forEach((m,i)=>{const key=m.gk+'_'+(m.p.isKey?1:0);(cls[key]=cls[key]||[]).push(tot[i])});
+   for(const k in cls){const a=cls[k],mean=a.reduce((x,y)=>x+y,0)/a.length;for(const t of a)s+=8*Math.abs(t-mean)}
+   for(const ks of keysBy)for(let i=0;i<ks.length;i++)for(let j=i+1;j<ks.length;j++){const a=tot[M.indexOf(ks[i])],b=tot[M.indexOf(ks[j])];if(a>b)s+=40*(a-b)}
+   return s};
+  // 固定亂數種子：同樣資料每次結果一樣
+  let seed=0;for(const ch of ym+grp)seed=(seed*31+ch.charCodeAt(0))>>>0;
+  const rnd=()=>{seed=(seed+0x6D2B79F5)>>>0;let t=seed;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296};
+  const pick=a=>a[Math.floor(rnd()*a.length)];
+  const MM=M.filter(m=>m.days.length);
+  let cur=score(),best=cur,bestOff=M.map(m=>m.off.slice());const start=cur;
+  const IT=Math.min(60000,4000*MM.length);let T=300;const cool=Math.pow(0.3/300,1/IT);
+  for(let it=0;it<IT;it++,T*=cool){const r=rnd();let undo;
+   if(r<0.45){const m=pick(MM);const offs=m.days.filter(d=>m.off[d]),ons=m.days.filter(d=>!m.off[d]);if(!offs.length||!ons.length)continue;const a=pick(offs),b=pick(ons);m.off[a]=0;m.off[b]=1;undo=()=>{m.off[a]=1;m.off[b]=0}}
+   else if(r<0.8){const m1=pick(MM);const d=pick(m1.days);const m2s=MM.filter(x=>x!==m1&&x.gk===m1.gk&&x.mut[d]&&x.off[d]!==m1.off[d]);if(!m2s.length)continue;const m2=pick(m2s);m1.off[d]^=1;m2.off[d]^=1;undo=()=>{m1.off[d]^=1;m2.off[d]^=1}}
+   else{const m=pick(MM);const d=pick(m.days);m.off[d]^=1;undo=()=>{m.off[d]^=1}}
+   const nx=score(),dl=nx-cur;if(dl<=0||rnd()<Math.exp(-dl/T)){cur=nx;if(cur<best){best=cur;bestOff=M.map(m=>m.off.slice())}}else undo()}
+  // 套用最好的結果（狀態沒變的格子不動，保留加班等細節）
+  M.forEach((m,i)=>{const o=bestOff[i];for(const d of m.days){const was=m.p.auto.has(d)||isO(m.p.row[d]);if(!!o[d]===!!was)continue;
+   if(o[d]){m.p.row[d]={c:'休'};m.p.auto.add(d)}else{m.p.row[d]={c:m.p.e.def};m.p.auto.delete(d)}}m.off=o;
+   m.p.got=[...m.p.auto].length});
+  score();return{M,W,K,LFd,LKr,G2,mr,start,best}})();
+ if(OPT){const{M,W,K,LFd,LKr,G2,mr}=OPT;
+  // 重新整理提醒：拿掉最佳化之前的人數／連續上班提醒，改用最後結果重新檢查
+  for(let i=warn.length-1;i>=0;i--)if(/只剩|比應休|附近沒有可排休|排休會讓人數或主管不足/.test(warn[i]))warn.splice(i,1);
+  for(const nm in spill)delete spill[nm];for(const nm in nec)delete nec[nm];
+  for(const m of M){const p=m.p;const ro=[...p.auto].filter(d=>!wdays.includes(d)).sort((a,b)=>a-b);if(ro.length){spill[p.e.name]=ro;if(ro.length>m.allow)nec[p.e.name]=1}
+   const t=Object.values(p.row).filter(c=>c&&['休','例'].includes(c.c)).length;if(t>m.T)warn.push(`${p.e.name}：本月休 ${t} 天，比應休 ${m.T} 天多，因為📌預約休假或為了不連續上班超過 ${mr} 天`);
+   let run=m.tail;for(let d=1;d<=n;d++){const c=p.row[d];if(c&&shiftOf(c.c)){run++;if(run===mr+1)warn.push(`${p.e.name}：${d}日已連續上班 ${run} 天（含上月月底），📌擋住排不開，請手動調整`)}else run=0}}
+  for(let d=1;d<=n;d++){for(const g of G2){const k=g==='外場'?0:1,w=W[d][k];
+    if(w<minOf(g)){const who=EMS.filter(e=>{const c=(sc[e.id]||{})[d];return(gOf(e)===g)&&c&&(['休','例','國','差'].includes(c.c)||LEAVE[c.c])}).map(e=>e.name+((sc[e.id][d]||{}).fix?'📌':''));
+     warn.push(`${d}日${g}只剩 ${w} 人上班（至少 ${minOf(g)} 人），當天休假／出差：${who.join('、')}；有📌的是預約休假，系統不會移動，請確認是否能改`)}
+    if(keyTot[g]>1&&K[d][k]===0)warn.push(`${d}日${g}沒有主管在班（${(KEY[g]||[]).join('、')}都休或出差），有📌的請確認是否能改`)}
+   if(wdays.includes(d)&&LKr&&W[d][1]<=LKr.back&&W[d][0]<LFd[d]&&W[d][0]>=minOf('外場'))warn.push(`${d}日內場只有 ${W[d][1]} 人，外場應至少 ${LFd[d]} 人，目前 ${W[d][0]} 人`)}}
  for(const g of['外場','內場']){const ps=P.filter(p=>p.g===g);const actO=p=>Object.values(p.row).filter(c=>c&&['休','例'].includes(c.c)).length,fl=p=>red.length-floorN(p.e,p.isKey);const lack=ps.filter(p=>actO(p)<fl(p));if(!lack.length)continue;
   const max=Math.max(...lack.map(p=>fl(p)-actO(p)));
   warn.unshift(smOf(ps[0].e)!=='full'||kfOf(ps[0].e)?`${g}：已選「${smLabel(ps[0].e)}」，平日仍排不開（假日不排休），${lack.map(p=>p.e.name).join('、')} 還少休假。請取消部分📌預約休假、調整人數規則，或手動處理`
